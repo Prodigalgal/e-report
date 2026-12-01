@@ -19,12 +19,13 @@ plugins {
 }
 
 group = 'com.pro'
-version = '6.12.1'
+version = '6.12.2'
 
 ext['jackson-2-bom.version'] = '2.22.3'
 ext['jackson-bom.version'] = '3.1.7'
 ext['log4j2.version'] = '2.25.5'
 ext['netty.version'] = '4.2.17.Final'
+ext['opentelemetry.version'] = '1.67.0'
 ext['postgresql.version'] = '42.7.13'
 ext['spring-framework.version'] = '7.0.9'
 // Spring Boot 4.1.0 manages Tomcat 11.0.22, which is affected by the

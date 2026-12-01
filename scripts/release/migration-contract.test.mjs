@@ -47,8 +47,8 @@ test('both changelogs preserve the 6.11.0 baseline before migrating session loca
     const changelog = readFileSync(new URL('../../e-report-backen/src/main/resources/' + root, import.meta.url), 'utf8');
     const previousTag = changelog.indexOf('tag: e-report-6.11.0');
     const sessionLocation = changelog.indexOf('2026-11-14-080-session-location.sql');
-    const candidateTag = changelog.indexOf('tag: e-report-6.12.1');
+    const candidateTag = changelog.indexOf('tag: e-report-6.12.2');
     assert.ok(previousTag > 0 && sessionLocation > previousTag && candidateTag > sessionLocation,
-      root + ' must apply session location between the 6.11.0 and 6.12.1 tags');
+      root + ' must apply session location between the 6.11.0 and 6.12.2 tags');
   }
 });

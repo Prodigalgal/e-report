@@ -99,8 +99,8 @@ android {
         applicationId 'com.mnnu.ereport'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5012001
-        versionName "6.12.1"
+        versionCode 5012002
+        versionName "6.12.2"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
         manifestPlaceholders["AMAP_LOCATION_API_KEY"] = amapLocationApiKey
@@ -187,6 +187,9 @@ dependencies {
     constraints {
         implementation("com.google.code.gson:gson:2.14.0") {
             because("Expo LogBox otherwise selects the vulnerable Gson 2.8.6 runtime")
+        }
+        implementation("com.google.guava:guava:33.7.2-android") {
+            because("GHSA-xxph-c9ww-hj94 affects Guava in the Android application runtime")
         }
         implementation("commons-io:commons-io:2.22.0") {
             because("Expo FileSystem otherwise selects the vulnerable Commons IO 1.4 runtime")
