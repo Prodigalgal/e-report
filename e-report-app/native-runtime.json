@@ -1,6 +1,6 @@
 {
-  "version": "6.12.2",
-  "versionCode": 5012002,
-  "runtimeVersion": "android-6.12.2-native5012002",
+  "version": "6.12.3",
+  "versionCode": 5012003,
+  "runtimeVersion": "android-6.12.3-native5012003",
   "applicationId": "com.mnnu.ereport"
 }

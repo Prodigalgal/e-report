@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "nativeVersion": "6.12.2",
-  "runtimeVersion": "android-6.12.2-native5012002",
-  "hash": "8af8bbdf9de3d67fb2b2e8a85268131061edc0cb17263fba90d3ec2b7f4b2343",
+  "nativeVersion": "6.12.3",
+  "runtimeVersion": "android-6.12.3-native5012003",
+  "hash": "39acdb0704d9b2893bd9e3f897faef3a81d270c02d38cbe44216290535788f63",
   "sources": [
     {
       "type": "file",
@@ -237,7 +237,7 @@
       "reasons": [
         "bareNativeDir"
       ],
-      "hash": "7ff91ac4c0d688c41b43b4ccb8854ec573c0d34f2483cd037ce74fc144a0ebd5"
+      "hash": "8bbf57c5679201805eec53b13f81a537cba87aa1e4f6f111eab73e16755ee06d"
     },
     {
       "type": "dir",
