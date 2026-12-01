@@ -43,7 +43,7 @@ import java.util.stream.Collectors;
 /**
  * 登录态态势地图聚合：在线用户点位与工单故障点。
  *
- * <p>在线用户按“活跃会话 + 最近上报过位置”判定，仅保留最新位置；
+ * <p>在线用户按活跃会话判定，尚未上报位置的会话也计入在线人数；
  * 故障点复用既有工单可见范围，不新开更宽的读取通路。</p>
  */
 @Service
@@ -140,9 +140,10 @@ public class SessionSituationMapService {
 
     private List<AuthSession> loadScopedSessions(UUID tenantId,
                                                 OrganizationScopeAuthorizationService.OrganizationAccess access) {
-        LocalDateTime activeSince = UtcTime.now().minus(ACTIVE_SESSION_WINDOW);
+        LocalDateTime now = UtcTime.now();
+        LocalDateTime activeSince = now.minus(ACTIVE_SESSION_WINDOW);
         if (access.tenantWide()) {
-            return authSessionRepository.findActiveLocatedSessions(tenantId, activeSince, null);
+            return authSessionRepository.findOnlineSessions(tenantId, activeSince, now);
         }
         if (access.orgUnitIds().isEmpty()) {
             return List.of();
@@ -153,7 +154,7 @@ public class SessionSituationMapService {
         if (scopedMemberIds.isEmpty()) {
             return List.of();
         }
-        return authSessionRepository.findActiveLocatedSessions(tenantId, activeSince, scopedMemberIds);
+        return authSessionRepository.findScopedOnlineSessions(tenantId, activeSince, now, scopedMemberIds);
     }
 
     private List<SessionSituationMapDTO.OnlineUserMarkerDTO> buildOnlineUsers(List<AuthSession> sessions) {

@@ -32,18 +32,25 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
             UUID excludedSessionId
     );
 
-    @Query("""
+    String ONLINE_SESSIONS = """
             SELECT session FROM AuthSession session
             WHERE session.tenantId = :tenantId
               AND session.status = com.pro.ereportbacken.model.pojo.AuthSessionStatus.ACTIVE
-              AND session.locationReportedAt IS NOT NULL
-              AND session.locationReportedAt >= :reportedAfter
-              AND (:membershipIds IS NULL OR session.membershipId IN :membershipIds)
-            ORDER BY session.locationReportedAt DESC
-            """)
-    List<AuthSession> findActiveLocatedSessions(@Param("tenantId") UUID tenantId,
-                                                @Param("reportedAfter") LocalDateTime reportedAfter,
-                                                @Param("membershipIds") Collection<UUID> membershipIds);
+              AND session.lastSeenAt >= :activeSince
+              AND session.idleExpiresAt > :now
+              AND session.absoluteExpiresAt > :now
+            """;
+
+    @Query(ONLINE_SESSIONS)
+    List<AuthSession> findOnlineSessions(@Param("tenantId") UUID tenantId,
+                                        @Param("activeSince") LocalDateTime activeSince,
+                                        @Param("now") LocalDateTime now);
+
+    @Query(ONLINE_SESSIONS + " AND session.membershipId IN :membershipIds")
+    List<AuthSession> findScopedOnlineSessions(@Param("tenantId") UUID tenantId,
+                                              @Param("activeSince") LocalDateTime activeSince,
+                                              @Param("now") LocalDateTime now,
+                                              @Param("membershipIds") Collection<UUID> membershipIds);
 
     List<AuthSession> findTop500ByStatusNotAndRevokedAtBeforeOrderByRevokedAtAsc(
             AuthSessionStatus status,

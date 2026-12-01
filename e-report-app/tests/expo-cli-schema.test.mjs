@@ -5,9 +5,12 @@ import test from 'node:test';
 
 const require = createRequire(import.meta.url);
 const expoRequire = createRequire(require.resolve('expo/package.json'));
-const cliRoot = path.dirname(expoRequire.resolve('@expo/cli/package.json'));
-const { PluginSchema, DevToolsPluginOutputSchema } = require(path.join(cliRoot, 'build/src/start/server/DevToolsPlugin.schema.js'));
-const { createMCPDevToolsExtensionSchema } = require(path.join(cliRoot, 'build/src/start/server/createMCPDevToolsExtensionSchema.js'));
+const cliManifest = expoRequire.resolve('@expo/cli/package.json');
+const cliRoot = path.dirname(cliManifest);
+const { validate } = createRequire(cliManifest)('@expo/schema-utils');
+const { PluginSchema, DevToolsPluginOutputSchema } = require(
+  path.join(cliRoot, 'build/src/start/server/devtools/DevToolsPlugin.schema.js')
+);
 
 const plugin = {
   packageName: 'acceptance-plugin', packageRoot: '/acceptance',
@@ -19,17 +22,16 @@ const plugin = {
   },
 };
 
-test('Expo CLI 插件和输出 schema 在安全依赖升级后保持校验能力', () => {
-  assert.equal(PluginSchema.safeParse(plugin).success, true);
-  assert.equal(PluginSchema.safeParse({ ...plugin, packageName: '' }).success, false);
-  assert.equal(DevToolsPluginOutputSchema.safeParse([{ type: 'text', text: 'ready', level: 'info' }]).success, true);
-  assert.equal(DevToolsPluginOutputSchema.safeParse([{ type: 'audio', url: 'invalid' }]).success, false);
+test('Expo CLI 插件 schema 校验命令环境和参数类型', () => {
+  assert.doesNotThrow(() => validate(PluginSchema, plugin));
+  assert.throws(() => validate(PluginSchema, { ...plugin, packageName: '' }));
+  const invalidPlugin = structuredClone(plugin);
+  invalidPlugin.cliExtensions.commands[0].parameters[0].type = 'unsupported';
+  assert.throws(() => validate(PluginSchema, invalidPlugin));
 });
 
-test('Expo CLI 生成的 MCP schema 保留参数类型、命令范围与未知字段限制', () => {
-  const schema = createMCPDevToolsExtensionSchema(PluginSchema.parse(plugin));
-  assert.equal(schema.safeParse({ command: 'inspect', limit: 3, verbose: true, query: 'work-order' }).success, true);
-  for (const input of [{ command: 'missing' }, { command: 'inspect', limit: '3' }, { command: 'inspect', unexpected: true }]) {
-    assert.equal(schema.safeParse(input).success, false);
-  }
+test('Expo CLI 输出 schema 接受有效文本并拒绝未知类型', () => {
+  assert.doesNotThrow(() => validate(DevToolsPluginOutputSchema, [{ type: 'text', text: 'ready', level: 'info' }]));
+  assert.throws(() => validate(DevToolsPluginOutputSchema, [{ type: 'unknown' }]));
+  assert.throws(() => validate(DevToolsPluginOutputSchema, [{ type: 'text', text: 1, level: 'info' }]));
 });

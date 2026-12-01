@@ -29,20 +29,26 @@ public class SessionLocationService {
 
     @Transactional
     public void report(UUID sessionId, String clientIp, SessionLocationReportRequestDTO request) {
-        AuthSession session = authSessionRepository.findById(sessionId)
+        AuthSession session = authSessionRepository.findByIdForUpdate(sessionId)
                 .orElseThrow(() -> new NoSuchElementException("登录会话不存在或已被撤销。"));
-        if (session.getStatus() != AuthSessionStatus.ACTIVE) {
+        LocalDateTime now = UtcTime.now();
+        if (session.getStatus() != AuthSessionStatus.ACTIVE
+                || !session.getIdleExpiresAt().isAfter(now)
+                || !session.getAbsoluteExpiresAt().isAfter(now)) {
             throw new IllegalStateException("登录会话不是活跃状态，已拒绝位置上报。");
         }
 
-        LocalDateTime now = UtcTime.now();
+        LocalDateTime fixedAt = resolveFixedAt(request.fixedAt(), now);
+        if (session.getLocationFixedAt() != null && fixedAt.isBefore(session.getLocationFixedAt())) {
+            return;
+        }
+
         session.setLocationLatitude(request.latitude());
         session.setLocationLongitude(request.longitude());
         session.setLocationCoordinateSystem(COORDINATE_SYSTEM_WGS84);
         session.setLocationAccuracyMeters(request.accuracyMeters());
         session.setLocationProvider(limit(request.provider(), 40));
-        // 客户端上报的定位时刻不可信，早于当前记录或来自未来时收敛为服务端接收时刻。
-        session.setLocationFixedAt(resolveFixedAt(request.fixedAt(), now));
+        session.setLocationFixedAt(fixedAt);
         session.setLocationReportedAt(now);
         if (StringUtils.hasText(clientIp)) {
             session.setClientIp(limit(clientIp, 64));

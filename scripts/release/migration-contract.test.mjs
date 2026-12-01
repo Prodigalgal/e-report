@@ -41,3 +41,14 @@ test('both database paths persist recipient checkpoints before the 6.10.0 tag', 
       `${root} must expose the runtime security patch migration target`);
   }
 });
+
+test('both changelogs preserve the 6.11.0 baseline before migrating session location', () => {
+  for (const root of ['db/changelog/db.changelog-master.yaml', 'db/changelog/postgresql/db.changelog-master.yaml']) {
+    const changelog = readFileSync(new URL('../../e-report-backen/src/main/resources/' + root, import.meta.url), 'utf8');
+    const previousTag = changelog.indexOf('tag: e-report-6.11.0');
+    const sessionLocation = changelog.indexOf('2026-11-14-080-session-location.sql');
+    const candidateTag = changelog.indexOf('tag: e-report-6.12.1');
+    assert.ok(previousTag > 0 && sessionLocation > previousTag && candidateTag > sessionLocation,
+      root + ' must apply session location between the 6.11.0 and 6.12.1 tags');
+  }
+});

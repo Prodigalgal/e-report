@@ -1,5 +1,6 @@
 package com.pro.ereportbacken.service;
 
+import com.pro.ereportbacken.model.dto.SessionLocationReportRequestDTO;
 import com.pro.ereportbacken.model.pojo.ApiToken;
 import com.pro.ereportbacken.model.pojo.AuthClientType;
 import com.pro.ereportbacken.model.pojo.AuthSession;
@@ -12,6 +13,7 @@ import com.pro.ereportbacken.repository.ApiTokenRepository;
 import com.pro.ereportbacken.repository.AuthSessionRepository;
 import com.pro.ereportbacken.repository.TrustedDeviceRepository;
 import com.pro.ereportbacken.repository.UserRepository;
+import com.pro.ereportbacken.time.UtcTime;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -19,9 +21,11 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -30,6 +34,8 @@ class CredentialRevocationIntegrationTests {
 
     @Autowired
     private CredentialRevocationService credentialRevocationService;
+    @Autowired
+    private SessionLocationService sessionLocationService;
     @Autowired
     private DefaultTenantService defaultTenantService;
     @Autowired
@@ -62,6 +68,33 @@ class CredentialRevocationIntegrationTests {
         assertThat(revokedDevice.getStatus()).isEqualTo(TrustedDeviceStatus.REAUTHENTICATION_REQUIRED);
         assertThat(revokedDevice.getRevokedAt()).isNotNull();
         assertThat(revokedDevice.getRevokeReason()).isEqualTo("管理员重置密码");
+    }
+
+    @Test
+    void onlineSessionCanReportLocationUntilItsCredentialsAreRevoked() {
+        var tenant = defaultTenantService.requireDefaultTenant();
+        User user = userRepository.saveAndFlush(user(tenant.getId()));
+        TrustedDevice device = trustedDeviceRepository.saveAndFlush(device(user));
+        AuthSession session = authSessionRepository.saveAndFlush(session(user, device));
+        LocalDateTime now = UtcTime.now();
+
+        assertThat(authSessionRepository.findScopedOnlineSessions(
+                tenant.getId(), now.minusHours(24), now, List.of(user.getId(), UUID.randomUUID())))
+                .extracting(AuthSession::getId).containsExactly(session.getId());
+        assertThat(session.getLocationReportedAt()).isNull();
+
+        var latest = new SessionLocationReportRequestDTO(24.5, 117.6, 8.0, "gps", now.minusMinutes(1));
+        var stale = new SessionLocationReportRequestDTO(24.4, 117.5, 12.0, "gps", now.minusMinutes(2));
+        sessionLocationService.report(session.getId(), null, latest);
+        sessionLocationService.report(session.getId(), null, stale);
+        assertThat(session.getLocationLatitude()).isEqualTo(latest.latitude());
+
+        UUID sessionId = session.getId();
+        credentialRevocationService.afterAdminPasswordReset(tenant.getId(), user.getId());
+        assertThatThrownBy(() -> sessionLocationService.report(sessionId, null, latest))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(authSessionRepository.findScopedOnlineSessions(
+                tenant.getId(), now.minusHours(24), now, List.of(user.getId()))).isEmpty();
     }
 
     private User user(UUID tenantId) {

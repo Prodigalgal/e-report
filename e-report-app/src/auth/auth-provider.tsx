@@ -101,6 +101,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setCurrentUser(refreshedUser);
       setToken(latestCredentials.token);
       void loadPasswordPolicy();
+      void startLocationTracking();
     } catch (error) {
       if (isAuthenticationExpired(error)) {
         await clearStoredSession();

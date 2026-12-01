@@ -166,14 +166,6 @@ function AppRoutes() {
                         </LazyRoute>
                     </ProtectedRoute>
                 } />
-                {WORK_ORDER_TYPES.map(item => (
-                    <Route key={`${item.reportType}-admin`} path={item.adminPath.replace('/admin/', '')} element={
-                        <LegacyWorkOrderSearchRedirect
-                            reportType={item.reportType}
-                            basePath="/admin/work-orders/search"
-                        />
-                    } />
-                ))}
                 <Route path="work-orders/:workOrderId" element={
                     <ProtectedRoute requiredAnyPermissions={WORK_ORDER_MANAGEMENT_PERMISSIONS}>
                         <LazyRoute>

@@ -1,29 +1,29 @@
 {
   "name": "e-report-app",
-  "version": "6.12.0",
+  "version": "6.12.1",
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-community/datetimepicker": "9.1.0",
     "@react-native-community/netinfo": "12.0.1",
     "@tanstack/react-query": "^5.104.0",
-    "expo": "~57.0.31",
+    "expo": "~57.0.34",
     "expo-application": "~57.0.3",
     "expo-clipboard": "~57.0.2",
-    "expo-constants": "~57.0.20",
+    "expo-constants": "~57.0.25",
     "expo-crypto": "~57.0.4",
     "expo-file-system": "~57.0.5",
     "expo-image": "~57.0.5",
-    "expo-image-picker": "~57.0.20",
+    "expo-image-picker": "~57.0.22",
     "expo-intent-launcher": "~57.0.1",
-    "expo-linking": "~57.0.13",
-    "expo-location": "~57.0.22",
-    "expo-media-library": "~57.0.5",
-    "expo-router": "~57.0.29",
+    "expo-linking": "~57.0.14",
+    "expo-location": "~57.0.24",
+    "expo-media-library": "~57.0.6",
+    "expo-router": "~57.0.32",
     "expo-secure-store": "~57.0.4",
-    "expo-sqlite": "~57.0.4",
+    "expo-sqlite": "~57.0.7",
     "expo-status-bar": "~57.0.1",
     "expo-system-ui": "~57.0.4",
-    "expo-updates": "~57.0.26",
+    "expo-updates": "~57.0.29",
     "expo-video": "~57.0.5",
     "js-sha256": "^1.0.0",
     "react": "19.2.3",
@@ -42,8 +42,12 @@
     "typescript": "~6.0.3"
   },
   "overrides": {
+    "@expo/cli": {
+      "zod": "4.6.6"
+    },
     "browserslist": "4.28.8",
-    "decode-uri-component": "0.5.0",
+    "decode-uri-component": "0.5.1",
+    "glob": "14.0.6",
     "metro": "0.84.5",
     "metro-babel-transformer": "0.84.5",
     "metro-cache": "0.84.5",
@@ -58,12 +62,12 @@
     "metro-symbolicate": "0.84.5",
     "metro-transform-plugins": "0.84.5",
     "metro-transform-worker": "0.84.5",
+    "minimatch": "11.0.1",
     "nanoid": "3.3.18",
+    "node-forge": "1.4.3",
     "ob1": "0.84.5",
     "uuid": "11.1.1",
-    "@expo/cli": {
-      "zod": "4.6.6"
-    }
+    "cross-spawn": "7.1.0"
   },
   "scripts": {
     "start": "expo start",
