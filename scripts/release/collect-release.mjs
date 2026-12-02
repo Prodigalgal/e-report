@@ -6,6 +6,15 @@ import { fileURLToPath } from 'node:url';
 import { readNativeApkContract } from '../../e-report-app/scripts/verify-version-contract.mjs';
 
 const json = file => JSON.parse(readFileSync(file, 'utf8'));
+
+export function selectBuildRun(runs, repository, sourceSha) {
+  const matches = runs.filter(run => run.event === 'workflow_run' && run.head_branch === 'main'
+    && run.head_sha === sourceSha && run.head_repository?.full_name === repository);
+  return matches.find(run => run.conclusion === 'success')
+    ?? matches.find(run => run.status !== 'completed')
+    ?? matches.find(run => run.conclusion !== 'skipped');
+}
+
 export function validateNativeArtifact(manifest, contract, fingerprint, sourceSha, businessVersion, bytes) {
   if (manifest.sourceSha !== sourceSha || manifest.businessVersion !== businessVersion
       || manifest.version !== contract.version || manifest.versionCode !== contract.versionCode
@@ -33,12 +42,16 @@ async function main() {
   let builds;
   for (let attempt = 0; attempt < 120; attempt++) {
     builds = Object.fromEntries(workflows.map(component => {
-      const runs = api(`actions/workflows/build-${component}.yml/runs?head_sha=${sourceSha}&per_page=20`).workflow_runs
-        .filter(run => run.event === 'workflow_run' && run.head_sha === sourceSha && run.head_repository.full_name === repository);
-      return [component, runs.find(run => run.conclusion === 'success') || runs[0]];
+      const workflowRuns = `actions/workflows/build-${component}.yml/runs`;
+      const indexed = api(`${workflowRuns}?head_sha=${sourceSha}&per_page=20`).workflow_runs;
+      const candidate = selectBuildRun(indexed, repository, sourceSha);
+      if (candidate?.conclusion === 'success') return [component, candidate];
+      // GitHub 的 SHA 索引可能只返回较早的跳过记录，近期列表再按可信来源和 SHA 核对。
+      const recent = api(`${workflowRuns}?per_page=50`).workflow_runs;
+      return [component, selectBuildRun([...recent, ...indexed], repository, sourceSha)];
     }));
     if (workflows.every(component => builds[component]?.conclusion === 'success')) break;
-    if (workflows.some(component => ['failure', 'cancelled', 'timed_out', 'skipped'].includes(builds[component]?.conclusion))) throw new Error(`构建失败：${JSON.stringify(Object.fromEntries(workflows.map(component => [component, builds[component]?.conclusion || 'missing'])))}`);
+    if (workflows.some(component => ['failure', 'cancelled', 'timed_out'].includes(builds[component]?.conclusion))) throw new Error(`构建失败：${JSON.stringify(Object.fromEntries(workflows.map(component => [component, builds[component]?.conclusion || 'missing'])))}`);
     console.log(`BUILD_WAIT ${JSON.stringify(Object.fromEntries(workflows.map(component => [component, builds[component]?.status || 'missing'])))}`);
     await new Promise(resolve => setTimeout(resolve, 10_000));
   }
