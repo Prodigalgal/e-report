@@ -1,5 +1,6 @@
 package com.pro.ereportbacken.service;
 
+import com.pro.ereportbacken.config.AppConfigConstant;
 import com.pro.ereportbacken.model.pojo.AppConfig;
 import com.pro.ereportbacken.model.pojo.TenantAppConfig;
 import com.pro.ereportbacken.repository.AppConfigRepository;
@@ -22,6 +23,15 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 class AppConfigServiceTests {
+
+    @Test
+    void masksTheAmapWebSecurityCode() {
+        String configKey = AppConfigConstant.AMAP_WEB_JS_SECURITY_CODE;
+
+        assertThat(AppConfigService.isKeySensitive(configKey)).isTrue();
+        assertThat(AppConfigService.maskIfSensitive(configKey, "test-value")).isEqualTo("[已配置]");
+        assertThat(AppConfigService.maskIfSensitive(configKey, "")).isEqualTo("[未配置]");
+    }
 
     @Test
     void recognizesWindows1252MojibakeOfExpectedDescription() {

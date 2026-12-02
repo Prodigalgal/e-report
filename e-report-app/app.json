@@ -2,7 +2,7 @@
   "expo": {
     "name": "网络运维管理",
     "slug": "e-report-app",
-    "version": "6.12.3",
+    "version": "6.12.4",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "runtimeVersion": "android-6.12.3-native5012003",
@@ -13,7 +13,7 @@
     },
     "android": {
       "package": "com.mnnu.ereport",
-      "versionCode": 5012003,
+      "versionCode": 5012004,
       "permissions": [
         "CAMERA",
         "ACCESS_COARSE_LOCATION",

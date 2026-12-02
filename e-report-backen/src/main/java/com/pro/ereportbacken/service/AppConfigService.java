@@ -332,7 +332,8 @@ public class AppConfigService {
     public static boolean isKeySensitive(String key) {
         if (key == null) return false;
         String lowerKey = key.toLowerCase();
-        return lowerKey.contains("password")
+        return AppConfigConstant.AMAP_WEB_JS_SECURITY_CODE.equals(lowerKey)
+                || lowerKey.contains("password")
                 || lowerKey.contains("secret")
                 || lowerKey.contains("token")
                 || lowerKey.contains("key")
