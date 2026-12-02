@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Alert, Box, CircularProgress, Stack, Typography } from '@mui/material';
 
-function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarkerClick }) {
+function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarkerClick, onPointSelect, selectedPoint }) {
     const [port, setPort] = useState(null);
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
     const visibleMarkers = useRef({ revision: 0, items: [] });
+    const picking = Boolean(onPointSelect);
 
     useEffect(() => {
         if (ready || error) return undefined;
@@ -30,13 +31,19 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
             } else if (data?.type === 'marker-click' && data.revision === visibleMarkers.current.revision) {
                 const item = visibleMarkers.current.items[data.index];
                 if (item) onMarkerClick?.(item);
+            } else if (data?.type === 'point-selected' && onPointSelect) {
+                const { longitude, latitude } = data;
+                if (Number.isFinite(longitude) && Math.abs(longitude) <= 180
+                    && Number.isFinite(latitude) && Math.abs(latitude) <= 90) {
+                    onPointSelect(longitude, latitude);
+                }
             }
         };
         return () => { port.onmessage = null; };
-    }, [port, onMarkerClick]);
+    }, [port, onMarkerClick, onPointSelect]);
 
     useEffect(() => {
-        if (!port) return;
+        if (!port || picking) return;
         const items = markers.filter(({ longitude, latitude }) => (
             Number.isFinite(longitude) && Number.isFinite(latitude)
         ));
@@ -47,7 +54,14 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
             { longitude, latitude, color, zIndex, stale, title }
         ));
         port.postMessage({ type: 'markers', revision, points, fitToMarkers });
-    }, [port, markers, fitToMarkers]);
+    }, [port, picking, markers, fitToMarkers]);
+
+    const selectedLongitude = selectedPoint?.gcjLongitude;
+    const selectedLatitude = selectedPoint?.gcjLatitude;
+    useEffect(() => {
+        if (!port || !picking || !Number.isFinite(selectedLongitude) || !Number.isFinite(selectedLatitude)) return;
+        port.postMessage({ type: 'set-point', longitude: selectedLongitude, latitude: selectedLatitude });
+    }, [port, picking, selectedLongitude, selectedLatitude]);
 
     const connectFrame = ({ currentTarget }) => {
         setReady(false);
@@ -56,7 +70,7 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
         setPort(port1);
         // sandbox 使子文档的 origin 不透明，初始化数据只通过转交的端口传递。
         currentTarget.contentWindow.postMessage({ type: 'ereport-amap-connect' }, '*', [port2]);
-        port1.postMessage({ type: 'initialize', jsApiKey, securityJsCode });
+        port1.postMessage({ type: 'initialize', jsApiKey, securityJsCode, picking });
     };
 
     return (
@@ -65,23 +79,30 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
                 component="iframe"
                 src="/amap-frame.html"
                 sandbox="allow-scripts"
-                title="登录态态势地图底图"
+                title={picking ? '地图选点底图' : '登录态态势地图底图'}
                 onLoad={connectFrame}
                 sx={{ display: 'block', width: '100%', height: '100%', border: 0 }}
             />
             {!ready && !error && (
-                <Stack
-                    spacing={1}
-                    alignItems="center"
-                    justifyContent="center"
-                    sx={{ position: 'absolute', inset: 0, bgcolor: 'background.paper' }}
-                >
-                    <CircularProgress size={28} />
-                    <Typography variant="body2" color="text.secondary">正在加载地图</Typography>
-                </Stack>
+                <MapLoading />
             )}
             {error && <MapError message={error} />}
         </>
+    );
+}
+
+function MapLoading() {
+    return (
+        <Stack
+            spacing={1}
+            alignItems="center"
+            justifyContent="center"
+            role="status"
+            sx={{ position: 'absolute', inset: 0, bgcolor: 'background.paper' }}
+        >
+            <CircularProgress size={28} />
+            <Typography variant="body2" color="text.secondary">正在加载地图</Typography>
+        </Stack>
     );
 }
 
@@ -93,12 +114,24 @@ function MapError({ message }) {
     );
 }
 
-export default function AmapMapCanvas({ mapConfig, markers, fitToMarkers, onMarkerClick, height = 520 }) {
+const NO_MARKERS = [];
+
+export default function AmapMapCanvas({
+    mapConfig,
+    loading = false,
+    markers = NO_MARKERS,
+    fitToMarkers,
+    onMarkerClick,
+    onPointSelect,
+    selectedPoint,
+    height = 520,
+}) {
     const jsApiKey = mapConfig?.jsApiKey?.trim();
     const securityJsCode = mapConfig?.securityJsCode?.trim() || '';
     return (
         <Box sx={{ position: 'relative', height, width: '100%', borderRadius: 1, overflow: 'hidden' }}>
-            {jsApiKey ? (
+            {loading && <MapLoading />}
+            {!loading && jsApiKey && (
                 <AmapMapFrame
                     key={`${jsApiKey}:${securityJsCode}`}
                     jsApiKey={jsApiKey}
@@ -106,8 +139,11 @@ export default function AmapMapCanvas({ mapConfig, markers, fitToMarkers, onMark
                     markers={markers}
                     fitToMarkers={fitToMarkers}
                     onMarkerClick={onMarkerClick}
+                    onPointSelect={onPointSelect}
+                    selectedPoint={selectedPoint}
                 />
-            ) : (
+            )}
+            {!loading && !jsApiKey && (
                 <MapError message="地图服务未配置。请联系管理员在系统配置中填写高德 Web 端 JS API 密钥。" />
             )}
         </Box>

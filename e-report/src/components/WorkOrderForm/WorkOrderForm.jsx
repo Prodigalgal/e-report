@@ -1,5 +1,5 @@
 // src/components/WorkOrderForm/WorkOrderForm.jsx
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Box, Button, Paper, Typography, CircularProgress, ToggleButton, ToggleButtonGroup, Dialog, DialogContent, DialogTitle, DialogActions } from '@mui/material';
 import FormField from '../FormField/FormField';
 import LocationInput from '../LocationInput/LocationInput';
@@ -46,12 +46,15 @@ function WorkOrderForm({
     const [contactPersonCustomized, setContactPersonCustomized] = useState(false);
     const [phoneCustomized, setPhoneCustomized] = useState(false);
     const [pickerOpen, setPickerOpen] = useState(false);
-    const [mapConfig, setMapConfig] = useState(null);
+    const [pickerResolving, setPickerResolving] = useState(false);
+    const [mapConfig, setMapConfig] = useState(undefined);
 
     // 地图配置按需加载：只有用户打开坐标提取器时才请求，避免报单页多做一次无用请求。
     const handleOpenCoordinatePicker = async () => {
+        setPickerResolving(false);
         setPickerOpen(true);
         if (mapConfig) return;
+        setMapConfig(undefined);
         try {
             const response = await fetchMapConfig();
             setMapConfig(response.data || null);
@@ -60,7 +63,7 @@ function WorkOrderForm({
         }
     };
 
-    const handlePickerChange = ({ gpsCoordinates, location }) => {
+    const handlePickerChange = useCallback(({ gpsCoordinates, location }) => {
         if (gpsCoordinates) {
             setFormData(prev => ({ ...prev, gpsCoordinates }));
             setErrors(prev => ({ ...prev, gpsCoordinates: null }));
@@ -69,7 +72,7 @@ function WorkOrderForm({
             setFormData(prev => ({ ...prev, location }));
             setErrors(prev => ({ ...prev, location: null }));
         }
-    };
+    }, []);
     useEffect(() => {
         if (submissionResult && submissionResult.success) {
             setFormData(createInitialFormState(reportType));
@@ -386,13 +389,16 @@ function WorkOrderForm({
             <Dialog open={pickerOpen} onClose={() => setPickerOpen(false)} maxWidth="md" fullWidth>
                 <DialogTitle>地图选点与坐标识别</DialogTitle>
                 <DialogContent dividers>
-                    <CoordinatePicker
-                        mapConfig={mapConfig}
-                        onChange={handlePickerChange}
-                    />
+                    {pickerOpen && (
+                        <CoordinatePicker
+                            mapConfig={mapConfig}
+                            onChange={handlePickerChange}
+                            onResolvingChange={setPickerResolving}
+                        />
+                    )}
                 </DialogContent>
                 <DialogActions>
-                    <Button onClick={() => setPickerOpen(false)}>完成</Button>
+                    <Button disabled={pickerResolving} onClick={() => setPickerOpen(false)}>完成</Button>
                 </DialogActions>
             </Dialog>
         </Paper>

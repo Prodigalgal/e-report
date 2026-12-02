@@ -5,3 +5,8 @@ export const fetchReverseGeocode = (gpsCoordinates) => {
         params: { gpsCoordinates },
     });
 };
+
+export const fetchGeocode = (keyword, options = {}) => apiClient.get('/location/geocode', {
+    ...options,
+    params: { keyword },
+});

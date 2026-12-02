@@ -4,6 +4,9 @@
     let map;
     let markerUpdate;
     let overlays = [];
+    let picking = false;
+    let selectedPoint;
+    let selectedMarker;
 
     function renderMarkers() {
         if (!map || !markerUpdate) return;
@@ -38,6 +41,32 @@
         }
     }
 
+    function reportPoint({ lnglat }) {
+        const longitude = lnglat.getLng();
+        const latitude = lnglat.getLat();
+        showSelectedPoint(longitude, latitude);
+        port.postMessage({ type: 'point-selected', longitude, latitude });
+    }
+
+    function showSelectedPoint(longitude, latitude) {
+        if (selectedMarker && selectedPoint[0] === longitude && selectedPoint[1] === latitude) return;
+        selectedPoint = [longitude, latitude];
+        if (!map) return;
+        if (selectedMarker) {
+            selectedMarker.setPosition(selectedPoint);
+        } else {
+            selectedMarker = new window.AMap.Marker({
+                position: selectedPoint,
+                draggable: true,
+                cursor: 'move',
+                zIndex: 200,
+            });
+            selectedMarker.on('dragend', reportPoint);
+            map.add(selectedMarker);
+        }
+        map.setCenter(selectedPoint);
+    }
+
     function initializeMap({ jsApiKey, securityJsCode }) {
         const onError = () => port.postMessage({ type: 'error' });
         window._AMapSecurityConfig = securityJsCode ? { securityJsCode } : {};
@@ -46,7 +75,12 @@
         script.onerror = onError;
         script.onload = () => {
             try {
-                map = new window.AMap.Map(container, { zoom: 11, viewMode: '2D', resizeEnable: false });
+                const options = { zoom: 11, viewMode: '2D', resizeEnable: false };
+                if (picking) {
+                    options.zoom = 13;
+                    options.center = selectedPoint || [117.647, 24.513];
+                }
+                map = new window.AMap.Map(container, options);
                 map.on('complete', () => port.postMessage({ type: 'ready' }));
                 // 在沙箱文档内监听尺寸，避免依赖 SDK 的子窗口尺寸监听。
                 const resizeObserver = new ResizeObserver(() => {
@@ -54,7 +88,12 @@
                     if (size.width !== container.clientWidth || size.height !== container.clientHeight) map.resize();
                 });
                 resizeObserver.observe(container);
-                renderMarkers();
+                if (picking) {
+                    map.on('click', reportPoint);
+                    if (selectedPoint) showSelectedPoint(...selectedPoint);
+                } else {
+                    renderMarkers();
+                }
             } catch {
                 onError();
             }
@@ -68,10 +107,13 @@
         [port] = event.ports;
         port.onmessage = ({ data }) => {
             if (data?.type === 'initialize') {
+                picking = data.picking === true;
                 initializeMap(data);
-            } else if (data?.type === 'markers') {
+            } else if (!picking && data?.type === 'markers') {
                 markerUpdate = data;
                 renderMarkers();
+            } else if (picking && data?.type === 'set-point') {
+                showSelectedPoint(data.longitude, data.latitude);
             }
         };
     });

@@ -21,7 +21,8 @@ export const fetchMapConfig = () => apiClient.get('/location/map-config');
  * @param {string} text 用户粘贴的坐标文本
  * @param {string} [standard] 用户已明确的坐标系 code（wgs84 / gcj02 / bd09），留空则自动识别
  */
-export const recognizeCoordinate = (text, standard) => apiClient.get('/location/coordinate/recognize', {
+export const recognizeCoordinate = (text, standard, options = {}) => apiClient.get('/location/coordinate/recognize', {
+    ...options,
     params: standard ? { text, standard } : { text },
 });
 
