@@ -1,6 +1,6 @@
 {
   "name": "e-report-app",
-  "version": "6.12.6",
+  "version": "6.12.7",
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-community/datetimepicker": "9.1.0",

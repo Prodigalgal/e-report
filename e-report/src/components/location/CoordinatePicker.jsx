@@ -257,7 +257,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
 
             <Divider />
 
-            <Stack direction="row" spacing={1} alignItems="flex-start">
+            <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} alignItems={{ xs: 'stretch', sm: 'flex-start' }}>
                 <TextField
                     label="粘贴坐标"
                     value={pasteText}
@@ -275,7 +275,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                     value={declaredStandard}
                     onChange={(event) => setDeclaredStandard(event.target.value)}
                     size="small"
-                    sx={{ minWidth: 170, flexShrink: 0 }}
+                    sx={{ minWidth: { sm: 170 }, flexShrink: 0 }}
                 >
                     <MenuItem value="">自动识别</MenuItem>
                     {COORDINATE_STANDARD_OPTIONS.map(option => (
