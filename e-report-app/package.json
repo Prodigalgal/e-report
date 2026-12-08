@@ -1,6 +1,6 @@
 {
   "name": "e-report-app",
-  "version": "6.12.8",
+  "version": "6.12.9",
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-community/datetimepicker": "9.1.0",
@@ -62,13 +62,13 @@
     "metro-symbolicate": "0.84.5",
     "metro-transform-plugins": "0.84.5",
     "metro-transform-worker": "0.84.5",
-    "minimatch": "11.0.8",
+    "minimatch": "11.0.10",
     "nanoid": "3.3.18",
     "node-forge": "1.4.4",
     "ob1": "0.84.5",
     "terser": "5.51.3",
     "uuid": "11.1.1",
-    "cross-spawn": "7.1.0",
+    "cross-spawn": "7.1.1",
     "ws@^7.5.10": "7.5.14"
   },
   "scripts": {
