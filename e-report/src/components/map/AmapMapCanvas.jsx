@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Alert, Box, CircularProgress, Stack, Typography } from '@mui/material';
+import { Alert, Box, Button, CircularProgress, Stack, Typography } from '@mui/material';
 
-function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarkerClick, onPointSelect, selectedPoint }) {
+function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarkerClick, onPointSelect, selectedPoint, onRetry }) {
     const [port, setPort] = useState(null);
     const [ready, setReady] = useState(false);
     const [error, setError] = useState('');
@@ -10,7 +10,7 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
 
     useEffect(() => {
         if (ready || error) return undefined;
-        const timeout = window.setTimeout(() => setError('地图加载超时，请刷新后重试。'), 25000);
+        const timeout = window.setTimeout(() => setError('地图底图加载超时。'), 25000);
         return () => window.clearTimeout(timeout);
     }, [ready, error]);
 
@@ -27,7 +27,7 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
                 setError('');
             } else if (data?.type === 'error') {
                 setReady(false);
-                setError('地图加载失败，请检查网络或高德域名白名单配置。');
+                setError('地图底图加载失败，请检查网络后重试。');
             } else if (data?.type === 'marker-click' && data.revision === visibleMarkers.current.revision) {
                 const item = visibleMarkers.current.items[data.index];
                 if (item) onMarkerClick?.(item);
@@ -64,6 +64,7 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
     }, [port, picking, selectedLongitude, selectedLatitude]);
 
     const connectFrame = ({ currentTarget }) => {
+        if (port) return;
         setReady(false);
         setError('');
         const { port1, port2 } = new MessageChannel();
@@ -86,7 +87,7 @@ function AmapMapFrame({ jsApiKey, securityJsCode, markers, fitToMarkers, onMarke
             {!ready && !error && (
                 <MapLoading />
             )}
-            {error && <MapError message={error} />}
+            {error && <MapError message={error} onRetry={onRetry} />}
         </>
     );
 }
@@ -106,10 +107,11 @@ function MapLoading() {
     );
 }
 
-function MapError({ message }) {
+function MapError({ message, onRetry }) {
+    const retry = onRetry && <Button type="button" size="small" color="inherit" onClick={onRetry}>重试地图</Button>;
     return (
         <Box sx={{ position: 'absolute', inset: 0, display: 'flex', alignItems: 'center', p: 2, bgcolor: 'background.paper' }}>
-            <Alert severity="warning" sx={{ width: '100%' }}>{message}</Alert>
+            <Alert severity="warning" action={retry} sx={{ width: '100%' }}>{message}</Alert>
         </Box>
     );
 }
@@ -126,6 +128,7 @@ export default function AmapMapCanvas({
     selectedPoint,
     height = 520,
 }) {
+    const [attempt, setAttempt] = useState(0);
     const jsApiKey = mapConfig?.jsApiKey?.trim();
     const securityJsCode = mapConfig?.securityJsCode?.trim() || '';
     return (
@@ -133,7 +136,7 @@ export default function AmapMapCanvas({
             {loading && <MapLoading />}
             {!loading && jsApiKey && (
                 <AmapMapFrame
-                    key={`${jsApiKey}:${securityJsCode}`}
+                    key={`${jsApiKey}:${securityJsCode}:${attempt}`}
                     jsApiKey={jsApiKey}
                     securityJsCode={securityJsCode}
                     markers={markers}
@@ -141,6 +144,7 @@ export default function AmapMapCanvas({
                     onMarkerClick={onMarkerClick}
                     onPointSelect={onPointSelect}
                     selectedPoint={selectedPoint}
+                    onRetry={() => setAttempt(current => current + 1)}
                 />
             )}
             {!loading && !jsApiKey && (

@@ -1,8 +1,9 @@
 import apiClient from './apiClient';
 
-export const fetchReverseGeocode = (gpsCoordinates) => {
+export const fetchReverseGeocode = (gpsCoordinates, signal) => {
     return apiClient.get('/location/reverse-geocode', {
         params: { gpsCoordinates },
+        signal,
     });
 };
 

@@ -1,5 +1,5 @@
 // src/components/WorkOrderForm/WorkOrderForm.jsx
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { Box, Button, Paper, Typography, CircularProgress, ToggleButton, ToggleButtonGroup, Dialog, DialogContent, DialogTitle, DialogActions } from '@mui/material';
 import FormField from '../FormField/FormField';
 import LocationInput from '../LocationInput/LocationInput';
@@ -48,6 +48,8 @@ function WorkOrderForm({
     const [pickerOpen, setPickerOpen] = useState(false);
     const [pickerResolving, setPickerResolving] = useState(false);
     const [mapConfig, setMapConfig] = useState(undefined);
+    const reverseGeocodeRequest = useRef(null);
+    const addressFromCoordinates = useRef(false);
 
     // 地图配置按需加载：只有用户打开坐标提取器时才请求，避免报单页多做一次无用请求。
     const handleOpenCoordinatePicker = async () => {
@@ -63,18 +65,21 @@ function WorkOrderForm({
         }
     };
 
-    const handlePickerChange = useCallback(({ gpsCoordinates, location }) => {
-        if (gpsCoordinates) {
-            setFormData(prev => ({ ...prev, gpsCoordinates }));
-            setErrors(prev => ({ ...prev, gpsCoordinates: null }));
-        }
-        if (location) {
-            setFormData(prev => ({ ...prev, location }));
-            setErrors(prev => ({ ...prev, location: null }));
-        }
+    const handlePickerChange = useCallback(({ gpsCoordinates, location, addressEdited }) => {
+        reverseGeocodeRequest.current?.abort();
+        addressFromCoordinates.current = Boolean(gpsCoordinates && location && !addressEdited);
+        // 采纳新坐标时空地址也要回填，避免把上一处地点和新坐标一起提交。
+        setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoordinates ?? prev.gpsCoordinates, location }));
+        setErrors(prev => ({ ...prev, gpsCoordinates: gpsCoordinates ? null : prev.gpsCoordinates, location: null }));
+        setAreaLookupState({
+            loading: false,
+            message: gpsCoordinates && !location.trim() ? '坐标已更新，请手动填写地点。' : '',
+        });
     }, []);
     useEffect(() => {
         if (submissionResult && submissionResult.success) {
+            reverseGeocodeRequest.current?.abort();
+            addressFromCoordinates.current = false;
             setFormData(createInitialFormState(reportType));
             setContactPersonCustomized(false);
             setPhoneCustomized(false);
@@ -91,6 +96,7 @@ function WorkOrderForm({
     }, [submissionResult, reportType]);
 
     useEffect(() => {
+        addressFromCoordinates.current = false;
         setFormData(createInitialFormState(reportType));
         setContactPersonCustomized(false);
         setPhoneCustomized(false);
@@ -98,6 +104,7 @@ function WorkOrderForm({
         setErrors({});
         setFileUploadError(null);
         setAreaLookupState({ loading: false, message: '' });
+        return () => reverseGeocodeRequest.current?.abort();
     }, [reportType]);
 
     useEffect(() => {
@@ -114,23 +121,28 @@ function WorkOrderForm({
         setFormData(prev => ({ ...prev, [name]: value }));
         if (name === 'contactPerson') setContactPersonCustomized(true);
         if (name === 'phone') setPhoneCustomized(true);
+        if (name === 'location') {
+            reverseGeocodeRequest.current?.abort();
+            addressFromCoordinates.current = false;
+            setAreaLookupState({ loading: false, message: '' });
+        }
         if (errors[name]) {
             setErrors(prev => ({ ...prev, [name]: null }));
         }
     };
 
     const handleLocationChange = async (gpsCoords, gpsErrorMsg) => {
-        setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords }));
-        if (gpsErrorMsg) {
-            setErrors(prev => ({ ...prev, gpsCoordinates: gpsErrorMsg }));
+        reverseGeocodeRequest.current?.abort();
+        if (gpsErrorMsg || !gpsCoords) {
+            setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords }));
+            setErrors(prev => ({ ...prev, gpsCoordinates: gpsErrorMsg || null }));
             setAreaLookupState({ loading: false, message: '' });
-        } else if (errors.gpsCoordinates) {
-            setErrors(prev => ({ ...prev, gpsCoordinates: null }));
+            return { reverseGeocodeSucceeded: false };
         }
-        if (gpsCoords && !gpsErrorMsg) {
-            return resolveAddress(gpsCoords);
-        }
-        return { reverseGeocodeSucceeded: false };
+        addressFromCoordinates.current = false;
+        setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords, location: '' }));
+        setErrors(prev => ({ ...prev, gpsCoordinates: null, location: null }));
+        return resolveAddress(gpsCoords);
     };
 
     const handlePriorityChange = (_event, priority) => {
@@ -140,36 +152,46 @@ function WorkOrderForm({
     };
 
     const handleManualGpsChange = (value) => {
-        setFormData(prev => ({ ...prev, gpsCoordinates: value }));
-        if (errors.gpsCoordinates) {
-            setErrors(prev => ({ ...prev, gpsCoordinates: null }));
-        }
-        setAreaLookupState({ loading: false, message: '' });
+        reverseGeocodeRequest.current?.abort();
+        const changed = value.replace(/\s/g, '') !== formData.gpsCoordinates.replace(/\s/g, '');
+        const clearAddress = changed && addressFromCoordinates.current;
+        if (clearAddress) addressFromCoordinates.current = false;
+        setFormData(prev => ({ ...prev, gpsCoordinates: value, location: clearAddress ? '' : prev.location }));
+        setErrors(prev => ({ ...prev, gpsCoordinates: null }));
+        setAreaLookupState({ loading: false, message: clearAddress ? '坐标已修改，请重新填写地点。' : '' });
     };
 
     const resolveAddress = async (gpsCoords) => {
+        const request = new AbortController();
+        reverseGeocodeRequest.current = request;
         setAreaLookupState({ loading: true, message: '' });
         try {
-            const response = await fetchReverseGeocode(gpsCoords);
+            const response = await fetchReverseGeocode(gpsCoords, request.signal);
+            if (request.signal.aborted) return { reverseGeocodeSucceeded: false };
             const result = response.data || {};
+            const location = result.formattedAddress || '';
+            addressFromCoordinates.current = Boolean(location);
             setFormData(prev => ({
                 ...prev,
-                gpsCoordinates: result.gpsCoordinates || prev.gpsCoordinates,
-                location: result.formattedAddress || prev.location,
+                gpsCoordinates: result.gpsCoordinates || gpsCoords,
+                location,
             }));
             setAreaLookupState({
                 loading: false,
-                message: result.formattedAddress
+                message: location
                     ? '定位和地址解析完成，请核对工单地点。'
                     : '定位坐标已获取，但没有解析到地址，请手动填写工单地点。',
             });
-            return { reverseGeocodeSucceeded: Boolean(result.formattedAddress) };
+            return { reverseGeocodeSucceeded: Boolean(location) };
         } catch (error) {
+            if (request.signal.aborted) return { reverseGeocodeSucceeded: false };
             setAreaLookupState({
                 loading: false,
                 message: formatApiErrorMessage(error, '定位坐标已保留，地址解析失败，请手动填写工单地点。'),
             });
             return { reverseGeocodeSucceeded: false };
+        } finally {
+            if (reverseGeocodeRequest.current === request) reverseGeocodeRequest.current = null;
         }
     };
 

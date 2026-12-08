@@ -51,7 +51,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
     }, []);
 
     // 地图只传回 GCJ-02。服务端统一换算 WGS84，并返回可用地址。
-    const adopt = useCallback(async (point, source) => {
+    const adopt = useCallback(async (point) => {
         const { gcj02Longitude: gcjLongitude, gcj02Latitude: gcjLatitude } = point;
         if (!Number.isFinite(gcjLongitude) || !Number.isFinite(gcjLatitude)) {
             setErrorMessage('这个地点没有有效坐标，请重新选点。');
@@ -61,11 +61,10 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
         selectionRequest.current?.abort();
         const request = new AbortController();
         selectionRequest.current = request;
-        const standard = point.standard || COORDINATE_STANDARDS.GCJ02;
         addressOverride.current = null;
         setAddressDraft(point.address || '');
         setErrorMessage('');
-        setSelection({ gcjLongitude, gcjLatitude, standard });
+        setSelection({ gcjLongitude, gcjLatitude });
 
         const needsConversion = !point.gpsCoordinates;
         setResolving(needsConversion);
@@ -85,10 +84,11 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                 setErrorMessage('坐标转换失败，请重试或手动填入经纬度。');
                 return;
             }
+            const addressEdited = addressOverride.current !== null;
             const address = addressOverride.current ?? (point.address || converted.address || '');
-            setSelection({ gcjLongitude, gcjLatitude, wgs84Longitude, wgs84Latitude, standard });
+            setSelection({ gcjLongitude, gcjLatitude, wgs84Longitude, wgs84Latitude });
             setAddressDraft(address);
-            onChange?.({ gpsCoordinates, location: address, source, standard });
+            onChange?.({ gpsCoordinates, location: address, addressEdited });
         } catch (error) {
             if (!request.signal.aborted) {
                 setErrorMessage(error?.response?.data?.message || '坐标转换失败，请重试或手动填入经纬度。');
@@ -103,7 +103,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
 
     const handlePointSelect = useCallback((longitude, latitude) => {
         setRecognition(null);
-        void adopt({ gcj02Longitude: longitude, gcj02Latitude: latitude }, 'MAP_PICK');
+        void adopt({ gcj02Longitude: longitude, gcj02Latitude: latitude });
     }, [adopt]);
 
     const runSearch = async () => {
@@ -158,7 +158,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                 setErrorMessage(data?.message || '未能识别坐标，请检查格式。');
                 return;
             }
-            await adopt(pickPreferredCandidate(data), 'COORDINATE_PASTE');
+            await adopt(pickPreferredCandidate(data));
         } catch (error) {
             if (!request.signal.aborted) {
                 setErrorMessage(error?.response?.data?.message || '坐标识别失败，请稍后重试。');
@@ -173,12 +173,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
         addressOverride.current = value;
         setAddressDraft(value);
         if (selection && !resolvedContract) return;
-        onChange?.({
-            gpsCoordinates: resolvedContract || '',
-            location: value,
-            source: selection ? 'MAP_PICK' : 'MANUAL',
-            standard: selection?.standard,
-        });
+        onChange?.({ location: value, addressEdited: true });
     };
 
     const candidates = recognition?.candidates || [];
@@ -241,7 +236,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                             key={result.gpsCoordinates + ":" + index}
                             onClick={() => {
                                 setRecognition(null);
-                                void adopt(result, 'ADDRESS_SEARCH');
+                                void adopt(result);
                             }}
                         >
                             <ListItemText
@@ -327,7 +322,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                                     ? `（与首选相差 ${formatDistance(candidate.offsetFromPreferredMeters)}）`
                                     : ''}
                             </Typography>
-                            <Button size="small" onClick={() => adopt(candidate, 'COORDINATE_PASTE')}>采用</Button>
+                            <Button size="small" onClick={() => adopt(candidate)}>采用</Button>
                         </Stack>
                     ))}
                 </Stack>
@@ -370,6 +365,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                     label="工单地点（可修改）"
                     value={addressDraft}
                     onChange={(event) => handleAddressDraftChange(event.target.value)}
+                    helperText={resolvedContract && !addressDraft.trim() ? '当前坐标未解析到地址，请手动填写地点。' : undefined}
                     size="small"
                     fullWidth
                     multiline

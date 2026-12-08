@@ -47,3 +47,22 @@ test('WEB 使用根路径并只通过 /api 访问后端', () => {
     assert.match(runtimeDockerfile, /COPY dist \/usr\/share\/nginx\/html(?:\r?\n)/);
     assert.doesNotMatch(runtimeDockerfile, /COPY dist \/usr\/share\/nginx\/html\/e-report/);
 });
+
+test('高德栅格瓦片只允许在隔离底图页面加载', () => {
+    const nginx = readProjectFile('../nginx.conf');
+    const mainPolicy = nginx.match(/default "([^"]*frame-ancestors 'none'[^"]*)";/)?.[1];
+    const mapPolicy = nginx.match(/\/amap-frame\.html "([^"]*sandbox[^"]*)";/)?.[1];
+    assert.ok(mainPolicy && mapPolicy);
+
+    const directive = (policy, name) => policy.split(';').map(value => value.trim())
+        .find(value => value.startsWith(`${name} `))?.split(/\s+/).slice(1);
+
+    assert.deepEqual(directive(mainPolicy, 'script-src'), ["'self'"]);
+    assert.deepEqual(directive(mapPolicy, 'sandbox'), ['allow-scripts']);
+    assert.ok(directive(mapPolicy, 'script-src').includes('https://vdata.amap.com'));
+    for (const host of ['webrd01', 'webrd02', 'webrd03', 'webrd04']) {
+        const origin = `https://${host}.is.autonavi.com`;
+        assert.ok(directive(mapPolicy, 'img-src').includes(origin));
+        assert.ok(!mainPolicy.includes(origin));
+    }
+});
