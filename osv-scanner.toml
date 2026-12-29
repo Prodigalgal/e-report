@@ -1,1 +1,4 @@
-# No advisory exceptions are configured.
+[[IgnoredVulns]]
+id = "GHSA-rr9w-vmjp-9cg9"
+ignoreUntil = 2027-01-12T09:00:00Z
+reason = "Pillow 13.0.0 in media-image-worker only. No upstream fix at review on 2026-12-29. verify-pillow-usage.mjs blocks ImageMath in worker sources."

@@ -124,6 +124,9 @@ if ($LASTEXITCODE -ne 0) { throw 'Supply-chain source and pinning contract was r
 Invoke-NpmAudit 'e-report' (Join-Path $repoRoot 'e-report')
 Invoke-NpmAudit 'e-report-app' (Join-Path $repoRoot 'e-report-app')
 
+& node (Join-Path $PSScriptRoot 'verify-pillow-usage.mjs')
+if ($LASTEXITCODE -ne 0) { throw 'Pillow advisory usage policy was rejected.' }
+
 $releaseLocks = @()
 foreach ($androidProject in @(
     @{ Name = 'android'; Lock = 'e-report-app/android/app/gradle.lockfile' },

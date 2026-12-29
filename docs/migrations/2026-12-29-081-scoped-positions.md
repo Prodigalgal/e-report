@@ -2,9 +2,15 @@
 
 ## 测试候选
 
-以 6.12.10 为基线。迁移 081 同时接入 H2 和 PostgreSQL 两条 Liquibase 主链，目标标签为 `e-report-6.13.0`。候选由主线测试流水线生成，只提升测试环境。Native 业务版本 6.13.0（5013000），未改 Android 原生 API，沿用 native-runtime.json 固定的 6.12.3 兼容边界。Lite 复用既有原生壳与本次 WEB。
+以 6.12.10 为基线。迁移 081 同时接入 H2 和 PostgreSQL 两条 Liquibase 主链，目标标签为 `e-report-6.13.0`。候选由主线测试流水线生成，只提升测试环境。首个候选 6.13.0 在依赖审计阶段停止，未部署。修复候选 6.13.1（5013001）沿用 081 迁移，未增加数据库变更。Native 业务版本与候选一致，未改 Android 原生 API，沿用 native-runtime.json 固定的 6.12.3 兼容边界。Lite 复用既有原生壳与本次 WEB。
 
 迁移增加三个工单类型各自的提单人验收通过、驳回权限，以及 position_assignments 和 position_rules 两张表。应用启动会按原有机制更新内置模板和系统管理员基线。普通用户原有 Grant 不变。仅凭旧普通验收权限无法判断其来源是提单员还是验收员，管理员需先核对实际职责，再独立撤回过宽的直接授权。新岗位不会覆盖已有来源。
+
+### 测试发布依赖复核
+
+2026-12-29 升级后端 Spring Boot Security、Spring Security、Tomcat 和 Reactor。使用相同 OSV-Scanner 2.5.0 复扫 6.12.10 和本次候选，两份构建工具报告的 486 条记录指纹一致，发布依赖单独校验。
+
+图片处理 Worker 锁定 Pillow 13.0.0，仅对 [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9) 临时放行至 2027-01-12 09:00 UTC。供应链审计检查两份版本声明和运行源码，发现 ImageMath 或 _imagingmath 引用、版本偏移或到期都会拒绝放行。该检查覆盖源码中的显式引用，仍需关注依赖内部调用。修复版可用时更新输入和哈希锁文件，清除 osv-scanner.toml 中的例外，复跑 Worker 测试及完整审计。
 
 ## 验收操作
 

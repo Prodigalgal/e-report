@@ -1,12 +1,12 @@
 {
   "schemaVersion": 1,
-  "reviewUntil": "2026-12-15",
-  "reason": "Reviewed 2026-12-01 by scanning the deployed 6.11.0 source and this candidate with the same OSV version and database. The release dependency graph has zero findings after upgrading OpenTelemetry and Android Guava. The candidate adds no Gradle tooling findings compared with the rescan of the deployed build inputs and removes the affected Guava application lock entry. Affected Netty, Guava JRE and protobuf lock entries belong to Android Unified Test Platform configurations. The remaining report includes test and Gradle dependencies and checksum metadata for superseded runtime artifacts. Signed release builds disable Kotlin incremental compilation and use checksummed inputs on ephemeral runners. New finding-set drift requires review before releasing.",
+  "reviewUntil": "2027-01-12",
+  "reason": "Reviewed 2026-12-29 with OSV-Scanner 2.5.0. Rescanning test 6.12.10 (bb699c52) and 6.13.1 against the same database gives identical finding sets across the five Gradle build inputs, including test configurations and retained checksums of superseded artifacts. Runtime locks are separately scanned by the release gate. This snapshot does not authorize new findings or release dependency exceptions.",
   "expected": {
-    "findingCount": 474,
-    "sourcePackageVersionCount": 120,
-    "affectedPackageVersionCount": 64,
-    "advisoryCount": 98,
-    "fingerprintSha256": "701a6b7c2d8a8b86b58f340e56c3fc38bc4876abf8d7005cd7961dbc07ad9829"
+    "findingCount": 486,
+    "sourcePackageVersionCount": 127,
+    "affectedPackageVersionCount": 71,
+    "advisoryCount": 106,
+    "fingerprintSha256": "2a5586fbe88f9d9f403f03ee4d3f101e45aa56e77a24bc0a4de5b8df350bc284"
   }
 }
