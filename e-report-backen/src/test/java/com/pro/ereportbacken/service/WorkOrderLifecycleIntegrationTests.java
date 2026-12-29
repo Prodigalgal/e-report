@@ -170,6 +170,39 @@ class WorkOrderLifecycleIntegrationTests {
     }
 
     @Test
+    void mapPickingRequiresAnEnabledTenantSwitchButManualCoordinatesDoNot() throws Exception {
+        UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
+        UUID rootOrgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();
+        User reporter = createUser(tenantId, rootOrgId, roleName(WorkOrderType.NETWORK_FAULT, WorkOrderDuty.REPORTER));
+        authenticate(reporter);
+        var auth = SecurityContextHolder.getContext().getAuthentication();
+        String key = "work-order.map-picker.enabled";
+        mockMvc.perform(get("/location/picker-policy").with(authentication(auth)))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false));
+        mockMvc.perform(get("/location/map-config").with(authentication(auth)))
+                .andExpect(status().isForbidden());
+        authenticate(reporter);
+        try {
+            appConfigService.saveOrUpdateScopedConfig(key, "true", "工单地图选点", null);
+            mockMvc.perform(get("/location/picker-policy").with(authentication(auth)))
+                    .andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(true));
+            mockMvc.perform(get("/location/map-config").with(authentication(auth))).andExpect(status().isOk());
+            authenticate(reporter);
+            var picked = createNetworkFaultRequest("允许选点");
+            picked.setMapPicked(true);
+            workOrderService.createWorkOrder(picked);
+        } finally {
+            authenticate(reporter);
+            appConfigService.saveOrUpdateScopedConfig(key, "false", "工单地图选点", null);
+        }
+        var stale = createNetworkFaultRequest("选点后关闭");
+        stale.setMapPicked(true);
+        assertThatThrownBy(() -> workOrderService.createWorkOrder(stale))
+                .isInstanceOf(AccessDeniedException.class).hasMessageContaining("地图选点");
+        workOrderService.createWorkOrder(createNetworkFaultRequest("手动坐标"));
+    }
+
+    @Test
     void completesAssignmentReworkAndVerificationLifecycle() {
         UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
         UUID rootOrgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();

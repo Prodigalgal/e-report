@@ -4,7 +4,10 @@ import com.pro.ereportbacken.model.dto.CoordinateRecognitionResponseDTO;
 import com.pro.ereportbacken.model.dto.GeocodeSearchResponseDTO;
 import com.pro.ereportbacken.model.dto.ReverseGeocodeResponseDTO;
 import com.pro.ereportbacken.model.dto.SessionSituationMapDTO;
+import com.pro.ereportbacken.service.AppConfigService;
 import com.pro.ereportbacken.service.CoordinateRecognitionService;
+import java.util.Map;
+import org.springframework.http.CacheControl;
 import com.pro.ereportbacken.service.LocationService;
 import com.pro.ereportbacken.service.SessionSituationMapService;
 import org.springframework.http.ResponseEntity;
@@ -17,16 +20,25 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/location")
 public class LocationController {
 
+    private final AppConfigService appConfigService;
     private final LocationService locationService;
     private final CoordinateRecognitionService coordinateRecognitionService;
     private final SessionSituationMapService sessionSituationMapService;
 
     public LocationController(LocationService locationService,
+                              AppConfigService appConfigService,
                               CoordinateRecognitionService coordinateRecognitionService,
                               SessionSituationMapService sessionSituationMapService) {
+        this.appConfigService = appConfigService;
         this.locationService = locationService;
         this.coordinateRecognitionService = coordinateRecognitionService;
         this.sessionSituationMapService = sessionSituationMapService;
+    }
+
+    @GetMapping("/picker-policy")
+    public ResponseEntity<Map<String, Boolean>> pickerPolicy() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                .body(Map.of("enabled", appConfigService.mapPickerEnabled()));
     }
 
     @GetMapping("/reverse-geocode")
@@ -60,6 +72,7 @@ public class LocationController {
      */
     @GetMapping("/map-config")
     public ResponseEntity<SessionSituationMapDTO.MapClientConfigDTO> mapConfig() {
-        return ResponseEntity.ok(sessionSituationMapService.mapClientConfig());
+        appConfigService.requireMapPickerEnabled();
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(sessionSituationMapService.mapClientConfig());
     }
 }

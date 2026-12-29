@@ -77,6 +77,7 @@ public class WorkOrderService {
     private final WorkOrderAssignmentRepository workOrderAssignmentRepository;
     private final WorkOrderAttachmentService workOrderAttachmentService;
     private final OutboxService outboxService;
+    private final AppConfigService appConfigService;
     private final WorkOrderAccessPolicy workOrderAccessPolicy;
     private final CacheManager cacheManager;
     private final CacheInvalidationService cacheInvalidationService;
@@ -92,6 +93,7 @@ public class WorkOrderService {
                             WorkOrderAssignmentRepository workOrderAssignmentRepository,
                             WorkOrderAttachmentService workOrderAttachmentService,
                             OutboxService outboxService,
+                            AppConfigService appConfigService,
                             WorkOrderAccessPolicy workOrderAccessPolicy,
                             CacheManager cacheManager,
                             CacheInvalidationService cacheInvalidationService,
@@ -106,6 +108,7 @@ public class WorkOrderService {
         this.workOrderAssignmentRepository = workOrderAssignmentRepository;
         this.workOrderAttachmentService = workOrderAttachmentService;
         this.outboxService = outboxService;
+        this.appConfigService = appConfigService;
         this.workOrderAccessPolicy = workOrderAccessPolicy;
         this.cacheManager = cacheManager;
         this.cacheInvalidationService = cacheInvalidationService;
@@ -123,6 +126,9 @@ public class WorkOrderService {
         User currentUser = workOrderAccessPolicy.currentUserOrThrow();
         WorkOrderType reportType = Objects.requireNonNull(createRequest.getReportType(), "工单类型不能为空。");
         workOrderAccessPolicy.requirePermission(reportType, WorkOrderAction.REPORT);
+        if (createRequest.isMapPicked()) {
+            appConfigService.requireMapPickerEnabled();
+        }
         WorkOrder workOrder = new WorkOrder();
         workOrder.setTenantId(currentUser.getTenantId());
         workOrder.setReportingOrgId(currentUser.getOrgUnitId());

@@ -118,6 +118,7 @@ export default function AdminUserDetailScreen() {
   const [passwordConfirmationDraft, setPasswordConfirmationDraft] = useState('');
   const [dialogError, setDialogError] = useState('');
   const [message, setMessage] = useState('');
+  const [showDirect, setShowDirect] = useState(false);
   const [showAllAuthorizationGrants, setShowAllAuthorizationGrants] = useState(false);
 
   const detailQuery = useQuery({
@@ -390,9 +391,6 @@ export default function AdminUserDetailScreen() {
               {canMoveDepartment && (
                 <View style={{ width: '48%', flexGrow: 1 }}><AppButton title="调整所属部门" disabled={!capability('MOVE_DEPARTMENT').allowed} onPress={() => openDialog('department')} variant="secondary" /></View>
               )}
-              {canManageAuthorization && canViewAuthorization && (
-                <View style={{ width: '48%', flexGrow: 1 }}><AppButton title="调整授权" disabled={!capability('MANAGE_ACCESS').allowed} onPress={() => openDialog('authorization')} variant="secondary" /></View>
-              )}
               {canUpdateStatus && (
                 <View style={{ width: '48%', flexGrow: 1 }}><AppButton title="调整账号状态" disabled={!capability('UPDATE_STATUS').allowed} onPress={() => openDialog('status')} variant="secondary" /></View>
               )}
@@ -404,7 +402,9 @@ export default function AdminUserDetailScreen() {
         )}
 
         {canViewAuthorization && capability('VIEW_AUTHORIZATION').allowed && (
-          <PositionPanel key={userId} userId={userId} editable={editable} onApplied={async () => {
+          <PositionPanel key={userId} userId={userId} editable={editable}
+            person={[detail.user.name || detail.user.username, detail.user.orgUnitName, detail.user.departmentName].filter(Boolean).join(' · ')}
+            onApplied={async () => {
             setMessage('岗位变更已生效。');
             await Promise.all([
               detailQuery.refetch(),
@@ -415,13 +415,19 @@ export default function AdminUserDetailScreen() {
         )}
 
         <Card style={{ gap: 10 }}>
-          <Text style={{ color: colors.text, fontSize: 18, fontWeight: '900' }}>直接授权</Text>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: '900' }}>高级 · 直接授权</Text>
           <Text style={{ color: colors.muted }}>
             {authorizationQuery.data
-              ? `${authorizationQuery.data.effectivePermissionCount} 项有效权限，共 ${authorizationGrants.length} 条直接授权记录`
+              ? `共 ${authorizationGrants.length} 条记录，单独授予的权限会在撤销岗位后保留。`
               : '无权查看授权详情'}
           </Text>
           {authorizationQuery.isLoading && <ActivityIndicator color={colors.primary} />}
+          {authorizationQuery.data && <AppButton title={showDirect ? '收起' : '查看与调整'} variant="ghost" onPress={() => setShowDirect(!showDirect)} />}
+          {showDirect && <>
+            {targetEditable && canManageAuthorization && canViewAuthorization && (
+              <AppButton title="调整直接授权" disabled={!capability('MANAGE_ACCESS').allowed}
+                onPress={() => openDialog('authorization')} variant="secondary" />
+            )}
           {visibleAuthorizationGrants.map((grant) => (
             <View key={grant.id} style={{ gap: 5, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 11 }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
@@ -454,6 +460,7 @@ export default function AdminUserDetailScreen() {
               <Text style={{ color: colors.management, fontSize: 12, lineHeight: 18 }}>系统基线和非当前授权链来源可查看但不能在此入口调整。</Text>
             </View>
           )}
+          </>}
         </Card>
 
         {!targetEditable && (

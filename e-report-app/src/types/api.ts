@@ -99,6 +99,7 @@ export type AdminUser = {
   departmentId?: string;
   departmentName?: string;
   authorizationVersion: number;
+  positionNames?: string[];
   systemProtected: boolean;
 };
 

@@ -7,7 +7,7 @@ import FileUploadWithPreview from '../FileUploadWithPreview/FileUploadWithPrevie
 import { WORK_ORDER_TYPE_CODES, REPORT_PAGE_CONFIGS } from '../../constants/workOrderCatalog';
 import { fetchReverseGeocode } from '../../services/locationApiService';
 import CoordinatePicker from '../location/CoordinatePicker';
-import { fetchMapConfig } from '../../services/sessionLocationApiService';
+import { fetchMapConfig, fetchMapPickerPolicy } from '../../services/sessionLocationApiService';
 import { formatApiErrorMessage } from '../../utils/formatApiErrorMessage';
 import { WORK_ORDER_PRIORITIES } from '../../constants/workOrderSla';
 import { priorityPresentation } from '../../constants/workOrderPresentation';
@@ -51,25 +51,52 @@ function WorkOrderForm({
     const reverseGeocodeRequest = useRef(null);
     const addressFromCoordinates = useRef(false);
 
-    // 地图配置按需加载：只有用户打开坐标提取器时才请求，避免报单页多做一次无用请求。
-    const handleOpenCoordinatePicker = async () => {
+    const [mapPickerEnabled, setMapPickerEnabled] = useState(false);
+
+    // 打开弹窗和回到页面时重新核对开关。策略不可用时仍可搜索地址和识别坐标。
+    useEffect(() => {
+        let request;
+        const refresh = async () => {
+            request?.abort();
+            request = new AbortController();
+            const { signal } = request;
+            try {
+                const { data } = await fetchMapPickerPolicy({ signal });
+                if (signal.aborted) return;
+                const enabled = data?.enabled === true;
+                setMapPickerEnabled(enabled);
+                if (!enabled || !pickerOpen) return;
+                const response = await fetchMapConfig({ signal });
+                if (!signal.aborted) setMapConfig(response.data || null);
+            } catch {
+                if (!signal.aborted) {
+                    setMapPickerEnabled(false);
+                    setMapConfig(undefined);
+                }
+            }
+        };
+        void refresh();
+        window.addEventListener('focus', refresh);
+        return () => {
+            request?.abort();
+            window.removeEventListener('focus', refresh);
+        };
+    }, [pickerOpen]);
+
+    const handleOpenCoordinatePicker = () => {
         setPickerResolving(false);
-        setPickerOpen(true);
-        if (mapConfig) return;
         setMapConfig(undefined);
-        try {
-            const response = await fetchMapConfig();
-            setMapConfig(response.data || null);
-        } catch {
-            setMapConfig(null);
-        }
+        setPickerOpen(true);
     };
 
-    const handlePickerChange = useCallback(({ gpsCoordinates, location, addressEdited }) => {
+    const handlePickerChange = useCallback(({ gpsCoordinates, location, addressEdited, mapPicked }) => {
         reverseGeocodeRequest.current?.abort();
         addressFromCoordinates.current = Boolean(gpsCoordinates && location && !addressEdited);
         // 采纳新坐标时空地址也要回填，避免把上一处地点和新坐标一起提交。
-        setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoordinates ?? prev.gpsCoordinates, location }));
+        setFormData(prev => ({
+            ...prev, gpsCoordinates: gpsCoordinates ?? prev.gpsCoordinates, location,
+            mapPicked: gpsCoordinates ? mapPicked === true : prev.mapPicked,
+        }));
         setErrors(prev => ({ ...prev, gpsCoordinates: gpsCoordinates ? null : prev.gpsCoordinates, location: null }));
         setAreaLookupState({
             loading: false,
@@ -88,6 +115,10 @@ function WorkOrderForm({
             setFileUploadError(null);
             setAreaLookupState({ loading: false, message: '' });
             // The key prop on FileUploadWithPreview will handle its visual reset
+        } else if (submissionResult?.mapPickerUnavailable) {
+            setMapPickerEnabled(false);
+            setMapConfig(undefined);
+            setErrors(prev => ({ ...prev, gpsCoordinates: submissionResult.message }));
         } else if (submissionResult && submissionResult.error) {
             // If parent signals a submission error, display it (though alert is already shown)
             // This could be used for inline error display if not using alerts
@@ -134,13 +165,13 @@ function WorkOrderForm({
     const handleLocationChange = async (gpsCoords, gpsErrorMsg) => {
         reverseGeocodeRequest.current?.abort();
         if (gpsErrorMsg || !gpsCoords) {
-            setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords }));
+            setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords, mapPicked: false }));
             setErrors(prev => ({ ...prev, gpsCoordinates: gpsErrorMsg || null }));
             setAreaLookupState({ loading: false, message: '' });
             return { reverseGeocodeSucceeded: false };
         }
         addressFromCoordinates.current = false;
-        setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords, location: '' }));
+        setFormData(prev => ({ ...prev, gpsCoordinates: gpsCoords, mapPicked: false, location: '' }));
         setErrors(prev => ({ ...prev, gpsCoordinates: null, location: null }));
         return resolveAddress(gpsCoords);
     };
@@ -156,7 +187,7 @@ function WorkOrderForm({
         const changed = value.replace(/\s/g, '') !== formData.gpsCoordinates.replace(/\s/g, '');
         const clearAddress = changed && addressFromCoordinates.current;
         if (clearAddress) addressFromCoordinates.current = false;
-        setFormData(prev => ({ ...prev, gpsCoordinates: value, location: clearAddress ? '' : prev.location }));
+        setFormData(prev => ({ ...prev, gpsCoordinates: value, mapPicked: changed ? false : prev.mapPicked, location: clearAddress ? '' : prev.location }));
         setErrors(prev => ({ ...prev, gpsCoordinates: null }));
         setAreaLookupState({ loading: false, message: clearAddress ? '坐标已修改，请重新填写地点。' : '' });
     };
@@ -207,7 +238,9 @@ function WorkOrderForm({
         const newErrors = {};
         if (!formData.priority) newErrors.priority = '工单优先级不能为空';
         if (!formData.location.trim()) newErrors.location = `${config.locationLabel || '故障地点'}不能为空`;
-        if (!isValidGpsCoordinates(formData.gpsCoordinates)) {
+        if (formData.mapPicked && !mapPickerEnabled) {
+            newErrors.gpsCoordinates = '地图选点当前不可用，请改用地址搜索、坐标输入或设备定位。';
+        } else if (!isValidGpsCoordinates(formData.gpsCoordinates)) {
             newErrors.gpsCoordinates = '请定位或按“经度,纬度”填写有效定位坐标';
         }
         if (!formData.reason.trim()) newErrors.reason = `${config.reasonLabel || '故障原因'}不能为空`;
@@ -314,6 +347,7 @@ function WorkOrderForm({
                     error={errors.gpsCoordinates}
                     label="定位坐标（经度,纬度） *"
                     buttonLabel="定位并填写地址"
+                    mapPickerEnabled={mapPickerEnabled}
                     onOpenCoordinatePicker={handleOpenCoordinatePicker}
                 />
                 {(areaLookupState.loading || areaLookupState.message) && (
@@ -409,10 +443,11 @@ function WorkOrderForm({
                 </Button>
             </Box>
             <Dialog open={pickerOpen} onClose={() => setPickerOpen(false)} maxWidth="md" fullWidth>
-                <DialogTitle>地图选点与坐标识别</DialogTitle>
+                <DialogTitle>{mapPickerEnabled ? '地图选点与坐标识别' : '地址搜索与坐标识别'}</DialogTitle>
                 <DialogContent dividers>
                     {pickerOpen && (
                         <CoordinatePicker
+                            mapPickerEnabled={mapPickerEnabled}
                             mapConfig={mapConfig}
                             onChange={handlePickerChange}
                             onResolvingChange={setPickerResolving}

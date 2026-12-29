@@ -70,13 +70,13 @@ export type Diagnosis = { allowed: boolean; reasons: string[] };
 export type PositionEdit = { action: PositionAction; assignment?: PositionAssignment };
 
 export const ACTIONS = {
-    ASSIGN: '添加岗位', REVOKE: '撤销', UPGRADE: '升级版本', DELEGATE: '添加委派',
+    ASSIGN: '分配岗位', REVOKE: '撤销', UPGRADE: '升级版本', DELEGATE: '委派分配权',
 };
 export const KINDS = {
     PRIMARY: '主岗位', SECONDARY: '兼任岗位', TEMPORARY: '临时岗位', DELEGATION: '岗位委派',
 };
 const SCOPES: Record<string, string> = {
-    DEFAULT: '按岗位职责分别限定',
+    DEFAULT: '按岗位默认范围',
     LEGACY: '原有直接授权范围',
     SELF: '本人',
     DEPARTMENT: '本部门',
@@ -124,11 +124,26 @@ export type PositionDraft = {
     reason: string;
 };
 
-export function initialPositionDraft({ action, assignment }: PositionEdit): PositionDraft {
+// 未到期但因调动或上级权限暂停的任职仍占用原岗位，须先核对再撤销。
+export function currentPositions(view: PositionView, now = Date.now()) {
+    const held = (view.assignments || []).filter(row => !row.expiresAt || Date.parse(row.expiresAt) > now);
+    const roles = held.filter(row => row.kind !== 'DELEGATION');
+    const delegations = held.filter(row => row.kind === 'DELEGATION');
+    const primary = roles.find(row => row.kind === 'PRIMARY');
+    const available = (delegate: boolean) => positionOptions(view, delegate)
+        .filter(option => !(delegate ? delegations : roles).some(row => row.profileId === option.profileId));
+    return {
+        primary, roles: primary ? [primary, ...roles.filter(row => row !== primary)] : roles,
+        delegations, expired: (view.assignments || []).filter(row => !held.includes(row)),
+        available, kinds: (primary ? ['SECONDARY', 'TEMPORARY'] : ['PRIMARY', 'SECONDARY', 'TEMPORARY']) as PositionKind[],
+    };
+}
+
+export function initialPositionDraft({ action, assignment }: PositionEdit, view?: PositionView): PositionDraft {
     return {
         profileId: assignment?.profileId || '',
         actionScopes: {},
-        kind: action === 'DELEGATE' ? 'DELEGATION' : assignment?.kind || 'SECONDARY',
+        kind: action === 'DELEGATE' ? 'DELEGATION' : assignment?.kind || (view && !currentPositions(view).primary ? 'PRIMARY' : 'SECONDARY'),
         scope: action === 'DELEGATE' ? 'DEPARTMENT' : assignment?.scope || '',
         scopeIds: assignment?.scopeIds || [],
         expiresAt: assignment?.expiresAt || null,
@@ -158,11 +173,13 @@ export function positionRequest(view: PositionView, edit: PositionEdit, draft: P
             ? { action, reason, assignmentId: assignment.id, expectedVersion } : null;
     }
     const { kind, scope, expiresAt, profileId } = draft;
+    const current = currentPositions(view);
+    if (!current.available(action === 'DELEGATE').some(item => item.profileId === profileId)) return null;
     if (action === 'DELEGATE') {
         if (kind !== 'DELEGATION') return null;
         return { action, reason, profileId, kind, scope: 'DEPARTMENT', expiresAt, expectedVersion };
     }
-    if (kind === 'DELEGATION' || !option.scopes.includes(scope) || (kind === 'TEMPORARY' && !expiresAt)) return null;
+    if (kind === 'DELEGATION' || !current.kinds.includes(kind) || !option.scopes.includes(scope) || (kind === 'TEMPORARY' && !expiresAt)) return null;
     const scopeIds = scopeDirectory(scope) ? [...new Set(draft.scopeIds)] : [];
     if (scopeDirectory(scope) && !scopeIds.length) return null;
     const actionScopes = Object.fromEntries(Object.entries(draft.actionScopes).filter(([, value]) => !!value));

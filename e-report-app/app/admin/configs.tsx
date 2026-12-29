@@ -1,3 +1,4 @@
+import { tenantSwitch, switchEnabled } from '../../../shared/tenant-switches';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Switch, Text, View } from 'react-native';
@@ -46,7 +47,6 @@ const emptyConfigForm: ConfigFormState = {
   configValue: '',
   description: '',
 };
-const IMAGE_REDACTION_SUBMISSION_CONFIG_KEY = 'media.image-redaction.submission-enabled';
 
 export default function AdminConfigsScreen() {
   const queryClient = useQueryClient();
@@ -538,6 +538,7 @@ function ConfigForm({
   onCancel: () => void;
   onSubmit: () => void;
 }) {
+  const setting = tenantSwitch(form.configKey);
   return (
     <Card style={{ gap: 12, borderLeftWidth: 5, borderLeftColor: colors.primary }}>
       <Text style={{ fontSize: 20, fontWeight: '900', color: colors.text }}>{form.editingKey ? '编辑配置' : '添加配置'}</Text>
@@ -548,20 +549,20 @@ function ConfigForm({
         onChangeText={(configKey) => onChange({ ...form, configKey })}
         autoCapitalize="none"
       />
-      {form.configKey === IMAGE_REDACTION_SUBMISSION_CONFIG_KEY ? (
+      {setting ? (
         <View style={{ gap: 6 }}>
           <View style={{ minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-            <Text style={{ color: colors.text, fontWeight: '800' }}>允许主体服务提交新的图片脱敏任务</Text>
+            <Text style={{ color: colors.text, fontWeight: '800', flex: 1 }}>{setting.label}</Text>
             <Switch
-              accessibilityLabel="允许主体服务提交新的图片脱敏任务"
-              value={['true', '1', 'yes'].includes(String(form.configValue || '').toLowerCase())}
+              accessibilityLabel={setting.label}
+              value={switchEnabled(form.configValue)}
               onValueChange={(enabled) => onChange({ ...form, configValue: enabled ? 'true' : 'false' })}
               disabled={isSaving}
               trackColor={{ false: colors.border, true: colors.primary }}
             />
           </View>
           <Text style={{ color: colors.muted, lineHeight: 19 }}>
-            关闭后，已提交给图像服务的任务继续处理；新图片先记录为待提交，不会暴露原图。
+            {setting.hint}
           </Text>
         </View>
       ) : (
@@ -602,6 +603,7 @@ function ConfigCard({
   onEdit: () => void;
   onDelete: () => void;
 }) {
+  const setting = tenantSwitch(config.configKey);
   const source = config.sourceScope === 'ORGANIZATION_OVERRIDE'
     ? `${config.sourceOrgUnitName || '组织'}配置`
     : config.sourceScope === 'TENANT_OVERRIDE'
@@ -613,10 +615,8 @@ function ConfigCard({
       <Text selectable={!config.sensitive} style={{ color: colors.muted, lineHeight: 20 }}>
         {config.sensitive
           ? (config.configured ? '敏感配置 · 已配置（内容不可回显）' : '敏感配置 · 未配置')
-          : config.configKey === IMAGE_REDACTION_SUBMISSION_CONFIG_KEY
-            ? (['true', '1', 'yes'].includes(String(config.configValue || '').toLowerCase())
-              ? '允许提交新任务'
-              : '已停止提交新任务')
+          : setting
+            ? (switchEnabled(config.configValue) ? setting.on : setting.off)
             : (config.configValue || '空值')}
       </Text>
       {!!config.description && <Text style={{ color: colors.muted }}>说明：{config.description}</Text>}

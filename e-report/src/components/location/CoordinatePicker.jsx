@@ -29,7 +29,7 @@ import {
     formatDistance,
 } from '../../utils/coordinateStandards';
 
-function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360 }) {
+function CoordinatePicker({ mapPickerEnabled = false, mapConfig, onChange, onResolvingChange, height = 360 }) {
     const [errorMessage, setErrorMessage] = useState('');
     const [pasteText, setPasteText] = useState('');
     const [declaredStandard, setDeclaredStandard] = useState('');
@@ -88,7 +88,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
             const address = addressOverride.current ?? (point.address || converted.address || '');
             setSelection({ gcjLongitude, gcjLatitude, wgs84Longitude, wgs84Latitude });
             setAddressDraft(address);
-            onChange?.({ gpsCoordinates, location: address, addressEdited });
+            onChange?.({ gpsCoordinates, location: address, addressEdited, mapPicked: point.mapPicked === true });
         } catch (error) {
             if (!request.signal.aborted) {
                 setErrorMessage(error?.response?.data?.message || '坐标转换失败，请重试或手动填入经纬度。');
@@ -103,7 +103,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
 
     const handlePointSelect = useCallback((longitude, latitude) => {
         setRecognition(null);
-        void adopt({ gcj02Longitude: longitude, gcj02Latitude: latitude });
+        void adopt({ mapPicked: true, gcj02Longitude: longitude, gcj02Latitude: latitude });
     }, [adopt]);
 
     const runSearch = async () => {
@@ -192,17 +192,19 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
 
     return (
         <Stack spacing={2}>
-            <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
-                <AmapMapCanvas
-                    mapConfig={mapConfig}
-                    loading={mapConfig === undefined}
-                    height={height}
-                    selectedPoint={selection}
-                    onPointSelect={handlePointSelect}
-                />
-            </Box>
+            {mapPickerEnabled && (
+                <Box sx={{ border: 1, borderColor: 'divider', borderRadius: 1 }}>
+                    <AmapMapCanvas
+                        mapConfig={mapConfig}
+                        loading={mapConfig === undefined}
+                        height={height}
+                        selectedPoint={selection}
+                        onPointSelect={handlePointSelect}
+                    />
+                </Box>
+            )}
             <Typography variant="caption" color="text.secondary">
-                点击地图取点或拖动标记微调。也可以搜索地址、粘贴坐标或手动填写地点。
+                {mapPickerEnabled && '点击地图取点或拖动标记微调。'}搜索地址或粘贴坐标后，请核对工单地点。
             </Typography>
 
             <Stack direction="row" spacing={1} alignItems="flex-start">
@@ -339,7 +341,7 @@ function CoordinatePicker({ mapConfig, onChange, onResolvingChange, height = 360
                             : '尚未选择坐标'}
                     </Typography>
                 </Stack>
-                {Number.isFinite(selection?.gcjLongitude) && (
+                {mapPickerEnabled && Number.isFinite(selection?.gcjLongitude) && (
                     <Typography variant="caption" color="text.secondary">
                         地图展示坐标（GCJ-02）：{formatContractCoordinates(selection.gcjLatitude, selection.gcjLongitude)}
                     </Typography>

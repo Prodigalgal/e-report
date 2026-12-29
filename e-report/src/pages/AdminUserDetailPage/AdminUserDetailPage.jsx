@@ -510,6 +510,7 @@ export default function AdminUserDetailPage() {
     const [dialogSaving, setDialogSaving] = useState(false);
     const [organizationMovePreviewing, setOrganizationMovePreviewing] = useState(false);
     const [dialogError, setDialogError] = useState('');
+    const [showDirect, setShowDirect] = useState(false);
     const [showAllAuthorizationGrants, setShowAllAuthorizationGrants] = useState(false);
     const [snackbar, setSnackbar] = useState({ open: false, message: '', severity: 'success' });
 
@@ -720,9 +721,6 @@ export default function AdminUserDetailPage() {
                                 {canUpdateContact ? <CapabilityButton decision={capability('UPDATE_CONTACT')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="修改邮件通知偏好" startIcon={<MailOutlineIcon />} onClick={() => openDialog('email-notifications')}>邮件通知偏好</CapabilityButton> : null}
                                 {canMoveOrganization ? <CapabilityButton decision={capability('MOVE_ORGANIZATION')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="调整所属组织" startIcon={<ManageAccountsIcon />} onClick={() => openDialog('organization')}>调整所属组织</CapabilityButton> : null}
                                 {canMoveDepartment ? <CapabilityButton decision={capability('MOVE_DEPARTMENT')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="调整所属部门" startIcon={<AccountTreeIcon />} onClick={() => openDialog('department')}>调整所属部门</CapabilityButton> : null}
-                                {canManageAuthorization && canViewAuthorization ? (
-                                    <CapabilityButton decision={capability('MANAGE_ACCESS')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="调整用户授权" startIcon={<AdminPanelSettingsIcon />} onClick={() => openDialog('authorization')}>调整授权</CapabilityButton>
-                                ) : null}
                                 {canUpdateStatus ? <CapabilityButton decision={capability('UPDATE_STATUS')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="调整账号状态" startIcon={<ToggleOnIcon />} onClick={() => openDialog('status')}>调整账号状态</CapabilityButton> : null}
                                 {canResetPassword ? <CapabilityButton decision={capability('RESET_PASSWORD')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="重置登录密码" startIcon={<LockResetIcon />} onClick={() => openDialog('password')}>重置登录密码</CapabilityButton> : null}
                             </Box>
@@ -736,6 +734,18 @@ export default function AdminUserDetailPage() {
                     {capability('MANAGE_ACCESS').message || '该账号由上级管理域维护，当前账号仅可查看。'}
                 </Alert>
             ) : null}
+
+            {canViewAuthorization && capability('VIEW_AUTHORIZATION').allowed && (
+                <PositionPanel
+                    key={[userId, user.orgUnitId, user.departmentId, user.authorizationVersion].join('/')}
+                    userId={userId} editable={editable}
+                    person={[user.name || user.username, user.orgUnitName, user.departmentName].filter(Boolean).join(' · ')}
+                    onApplied={() => {
+                        setSnackbar({ open: true, message: '岗位变更已生效。', severity: 'success' });
+                        loadDetail();
+                    }}
+                />
+            )}
 
             <Paper variant="outlined" sx={{ mb: 1.5, overflow: 'hidden' }}>
                 <Grid container>
@@ -756,17 +766,6 @@ export default function AdminUserDetailPage() {
                 </Grid>
             </Paper>
 
-            {canViewAuthorization && capability('VIEW_AUTHORIZATION').allowed && (
-                <PositionPanel
-                    key={[userId, user.orgUnitId, user.departmentId, user.authorizationVersion].join('/')}
-                    userId={userId} editable={editable}
-                    onApplied={() => {
-                        setSnackbar({ open: true, message: '岗位变更已生效。', severity: 'success' });
-                        loadDetail();
-                    }}
-                />
-            )}
-
             <Grid container spacing={1.5} sx={{ alignItems: 'stretch' }}>
                 <Grid size={{ xs: 12, lg: 4 }}>
                     <Paper variant="outlined" sx={{ height: '100%', p: 2 }}>
@@ -786,10 +785,21 @@ export default function AdminUserDetailPage() {
                 </Grid>
                 <Grid size={{ xs: 12, lg: 8 }}>
                     <Paper variant="outlined" sx={{ height: '100%', p: 2 }}>
-                        <SectionHeader
-                            title="直接授权"
-                            subtitle={authorization ? `${authorization.effectivePermissionCount} 项有效权限，共 ${authorizationGrants.length} 条直接授权记录` : '无权查看授权详情'}
-                        />
+                        <Stack direction="row" sx={{ alignItems: 'center', flexWrap: 'wrap', gap: 1 }}>
+                            <Box sx={{ flex: 1, minWidth: 180 }}>
+                                <Typography fontWeight={700}>高级 · 直接授权</Typography>
+                                <Typography variant="body2" color="text.secondary">
+                                    {authorization ? `共 ${authorizationGrants.length} 条记录，单独授予的权限会在撤销岗位后保留。` : '无权查看授权详情'}
+                                </Typography>
+                            </Box>
+                            {authorization && <Button aria-expanded={showDirect} onClick={() => setShowDirect(!showDirect)}>
+                                {showDirect ? '收起' : '查看与调整'}
+                            </Button>}
+                        </Stack>
+                        {showDirect && <>
+                                {targetEditable && canManageAuthorization && canViewAuthorization ? (
+                                    <CapabilityButton decision={capability('MANAGE_ACCESS')} size="small" variant="outlined" sx={USER_ACTION_BUTTON_SX} aria-label="调整直接授权" startIcon={<AdminPanelSettingsIcon />} onClick={() => openDialog('authorization')}>调整直接授权</CapabilityButton>
+                                ) : null}
                         {!authorization ? (
                             <Typography color="text.secondary">当前账号没有用户授权查看权限。</Typography>
                         ) : authorizationGrants.length === 0 ? (
@@ -833,6 +843,7 @@ export default function AdminUserDetailPage() {
                         {authorization?.grants?.some(grant => !grant.manageable) ? (
                             <Alert severity="info" sx={{ mt: 1.5 }}>系统基线和非当前授权链来源可查看但不能在此入口调整。</Alert>
                         ) : null}
+                        </>}
                     </Paper>
                 </Grid>
             </Grid>

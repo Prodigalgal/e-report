@@ -1,7 +1,6 @@
 package com.pro.ereportbacken.service;
 
-import com.pro.ereportbacken.repository.AuthorizationProfileRepository;
-import com.pro.ereportbacken.repository.AuthorizationProfileVersionRepository;
+import com.pro.ereportbacken.repository.PositionAssignmentRepository;
 import com.pro.ereportbacken.repository.OrgUnitRepository;
 import com.pro.ereportbacken.repository.UserRepository;
 import com.pro.ereportbacken.repository.UserWorkOrderPerformanceRepository;
@@ -25,8 +24,7 @@ class UserPasswordEncodingUpgradeTests {
     private final UserService userService = new UserService(
             userRepository,
             passwordEncoder,
-            mock(AuthorizationProfileRepository.class),
-            mock(AuthorizationProfileVersionRepository.class),
+            mock(PositionAssignmentRepository.class),
             mock(TenantContext.class),
             mock(DefaultTenantService.class),
             mock(OrgUnitRepository.class),

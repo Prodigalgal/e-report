@@ -1,8 +1,7 @@
 package com.pro.ereportbacken.service;
 
 import com.pro.ereportbacken.model.pojo.User;
-import com.pro.ereportbacken.repository.AuthorizationProfileRepository;
-import com.pro.ereportbacken.repository.AuthorizationProfileVersionRepository;
+import com.pro.ereportbacken.repository.PositionAssignmentRepository;
 import com.pro.ereportbacken.repository.OrgUnitRepository;
 import com.pro.ereportbacken.repository.UserRepository;
 import com.pro.ereportbacken.repository.UserWorkOrderPerformanceRepository;
@@ -32,8 +31,7 @@ class UserCredentialRevocationTests {
     private final UserService userService = new UserService(
             userRepository,
             passwordEncoder,
-            mock(AuthorizationProfileRepository.class),
-            mock(AuthorizationProfileVersionRepository.class),
+            mock(PositionAssignmentRepository.class),
             tenantContext,
             mock(DefaultTenantService.class),
             mock(OrgUnitRepository.class),

@@ -2,6 +2,7 @@
 import React, { useState } from 'react';
 import { TextField, Button, Box, CircularProgress, FormControl, FormLabel, FormHelperText } from '@mui/material';
 import MyLocationIcon from '@mui/icons-material/MyLocation';
+import SearchIcon from '@mui/icons-material/Search';
 import MapIcon from '@mui/icons-material/Map';
 import { captureTelemetryError, startTelemetryOperation } from '../../observability/telemetry.js';
 
@@ -9,6 +10,7 @@ function LocationInput({
                            initialGpsCoordinates = '',
                            onLocationChange, // (gpsCoordsString, errorMsgOrNull)
                            onManualGpsChange,
+                           mapPickerEnabled = false,
                            onOpenCoordinatePicker,
                            disabled = false,
                            error = null, // Error from parent form validation
@@ -157,7 +159,7 @@ function LocationInput({
                         variant="outlined"
                         onClick={onOpenCoordinatePicker}
                         disabled={disabled || isGettingLocation}
-                        startIcon={<MapIcon />}
+                        startIcon={mapPickerEnabled ? <MapIcon /> : <SearchIcon />}
                         sx={{
                             whiteSpace: 'nowrap',
                             height: 56,
@@ -165,7 +167,7 @@ function LocationInput({
                             flexShrink: 0,
                         }}
                     >
-                        地图选点
+                        {mapPickerEnabled ? '地图选点' : '地址与坐标'}
                     </Button>
                 )}
             </Box>

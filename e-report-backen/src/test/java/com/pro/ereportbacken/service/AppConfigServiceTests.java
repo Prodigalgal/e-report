@@ -131,7 +131,7 @@ class AppConfigServiceTests {
     }
 
     @Test
-    void rejectsInvalidImageRedactionSubmissionSwitchValue() {
+    void rejectsInvalidTenantSwitchValuesAndMapOverrides() {
         AppConfigService service = new AppConfigService(
                 mock(AppConfigRepository.class),
                 mock(TenantAppConfigRepository.class),
@@ -143,6 +143,12 @@ class AppConfigServiceTests {
                 mock(CacheManager.class)
         );
 
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.saveOrUpdateScopedConfig(
+                "work-order.map-picker.enabled", "true", "测试", UUID.randomUUID()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("不能按组织覆盖");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.saveOrUpdateScopedConfig(
+                "work-order.map-picker.enabled", "maybe", "测试", null))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("地图选点开关只能填写");
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> service.saveOrUpdateScopedConfig(
                         "media.image-redaction.submission-enabled",
                         "maybe",

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  choosePosition, initialPositionDraft, positionRequest, canUpgrade, diagnosisQuery,
+  currentPositions, choosePosition, initialPositionDraft, positionRequest, canUpgrade, diagnosisQuery,
 } from '../../shared/position-workflow.ts';
 
 const option = { profileId: 'worker', version: 2, canAssign: true, canDelegate: true,
@@ -36,4 +36,23 @@ test('委派固定部门，禁用项和下架版本均不参与任职', () => {
   assert.equal(canUpgrade({ ...view, options: [] }, current), false);
   assert.equal(diagnosisQuery('work-order:network-fault:view', 'order').workOrderId, 'order');
   assert.equal(diagnosisQuery('user:manage:view', 'user').targetUserId, 'user');
+});
+
+test('首岗默认主岗，已有主岗时只能兼任或临时，已登记岗位不重复选择', () => {
+  const edit = { action: 'ASSIGN' };
+  assert.equal(initialPositionDraft(edit, view).kind, 'PRIMARY');
+  const roles = { ...view, assignments: [
+    { profileId: 'manager', kind: 'PRIMARY', active: false },
+    { profileId: 'worker', kind: 'TEMPORARY', expiresAt: '2020-01-01T00:00:00Z' },
+    { profileId: 'worker', kind: 'DELEGATION', active: true },
+  ] };
+  assert.equal(initialPositionDraft(edit, roles).kind, 'SECONDARY');
+  assert.deepEqual(currentPositions(roles).kinds, ['SECONDARY', 'TEMPORARY']);
+  assert.deepEqual(currentPositions(roles).available(false), [option]);
+  assert.deepEqual(currentPositions(roles).available(true), []);
+  const draft = choosePosition(roles, initialPositionDraft(edit, roles), 'worker');
+  draft.reason = '调整';
+  assert.equal(positionRequest(roles, edit, { ...draft, kind: 'PRIMARY' }), null);
+  roles.assignments.push({ profileId: 'worker', kind: 'SECONDARY', active: true });
+  assert.equal(positionRequest(roles, edit, draft), null);
 });

@@ -40,7 +40,7 @@ import {
 
 const STEP_LABELS = ['编辑权限清单', '确认变更'];
 const OPERATION_LABELS: Record<string, string> = {
-  APPLY_TEMPLATE: '追加岗位模板',
+  APPLY_TEMPLATE: '按模板追加直接权限',
   GRANT_PERMISSION: '追加单条权限',
   ADJUST_PERMISSION: '调整权限',
   REVOKE_PERMISSION: '撤销权限',
@@ -343,7 +343,7 @@ export function AuthorizationEditor({
           <View style={{ gap: 12 }}>
             {!hasDelegablePermissions && !hasDelegableTemplates ? (
               <Text style={{ color: colors.warning, lineHeight: 20 }}>
-                当前账号可以查看授权，但没有 grantOption=true 的可转授权原子权限，不能继续追加权限或岗位模板。
+                当前账号没有可转授的权限，无法追加直接授权。
                 请由上级先补充对应转授权能力。
               </Text>
             ) : null}
@@ -355,7 +355,7 @@ export function AuthorizationEditor({
               resultCount={visibleGrants.length}
             />
             <View style={{ flexDirection: 'row', gap: 8 }}>
-              <View style={{ flex: 1 }}><AppButton title="追加岗位模板" variant="secondary" disabled={!hasDelegableTemplates} onPress={() => setTemplateEditorOpen(true)} /></View>
+              <View style={{ flex: 1 }}><AppButton title="按模板追加直接权限" variant="secondary" disabled={!hasDelegableTemplates} onPress={() => setTemplateEditorOpen(true)} /></View>
               <View style={{ flex: 1 }}><AppButton title="追加单条权限" variant="secondary" disabled={!hasDelegablePermissions} onPress={startAddPermission} /></View>
             </View>
             <OperationList operations={operations} permissionByName={permissionByName} onRemove={index => (
@@ -379,7 +379,7 @@ export function AuthorizationEditor({
 
       <EditModal
         visible={templateEditorOpen}
-        title="追加岗位模板"
+        title="按模板追加直接权限"
         primaryActionLabel="加入待变更清单"
         onPrimaryAction={stageTemplate}
         onClose={() => setTemplateEditorOpen(false)}

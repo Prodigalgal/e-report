@@ -1,7 +1,7 @@
 {
   "name": "e-report",
   "private": true,
-  "version": "6.13.1",
+  "version": "6.14.0",
   "type": "module",
   "scripts": {
     "dev": "vite",

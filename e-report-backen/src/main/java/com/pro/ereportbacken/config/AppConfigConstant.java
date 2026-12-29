@@ -25,6 +25,7 @@ public class AppConfigConstant {
     public static final String PASSWORD_POLICY_REQUIRE_LOWERCASE = "security.password-policy.require-lowercase";
     public static final String PASSWORD_POLICY_REQUIRE_DIGIT = "security.password-policy.require-digit";
     public static final String PASSWORD_POLICY_REQUIRE_SPECIAL = "security.password-policy.require-special";
+    public static final String MAP_PICKER_ENABLED = "work-order.map-picker.enabled";
     public static final String IMAGE_REDACTION_SUBMISSION_ENABLED = "media.image-redaction.submission-enabled";
 
     private static final Set<String> PASSWORD_POLICY_KEYS = Set.of(
@@ -40,7 +41,7 @@ public class AppConfigConstant {
     }
 
     public static boolean isTenantWideOnlyKey(String key) {
-        return IMAGE_REDACTION_SUBMISSION_ENABLED.equals(key);
+        return IMAGE_REDACTION_SUBMISSION_ENABLED.equals(key) || MAP_PICKER_ENABLED.equals(key);
     }
 
     private AppConfigConstant() {

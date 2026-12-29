@@ -23,7 +23,7 @@ import {
 
 const STEPS = ['编辑权限清单', '确认变更'];
 const OPERATION_LABELS = {
-    APPLY_TEMPLATE: '追加岗位模板',
+    APPLY_TEMPLATE: '按模板追加直接权限',
     GRANT_PERMISSION: '追加单条权限',
     ADJUST_PERMISSION: '调整权限',
     REVOKE_PERMISSION: '撤销权限',
@@ -333,7 +333,7 @@ export default function AuthorizationEditorDialog({ open, userId, onClose, onApp
                                 />
                                 <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: "wrap" }}>
                                     <Button variant="outlined" startIcon={<BadgeOutlinedIcon />} disabled={!hasDelegableTemplates} onClick={() => setTemplateEditorOpen(true)}>
-                                        追加岗位模板
+                                        按模板追加直接权限
                                     </Button>
                                     <Button variant="outlined" startIcon={<AddModeratorOutlinedIcon />} disabled={!hasDelegablePermissions} onClick={startAddPermission}>
                                         追加单条权限
@@ -422,7 +422,7 @@ function TemplateEditorDialog({
 }) {
     return (
         <Dialog open={open} onClose={onClose} fullWidth maxWidth="md">
-            <DialogTitle>追加岗位模板</DialogTitle>
+            <DialogTitle>按模板追加直接权限</DialogTitle>
             <DialogContent dividers>
                 <Stack spacing={2}>
                     <Alert severity="info">模板仅一次性追加直接授权，不会建立岗位任职。已有权限保留原设置。如需转授，请先单独调整已有的不可转授权限。上游失效的授权须先恢复或撤销。</Alert>

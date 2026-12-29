@@ -10,14 +10,12 @@ import com.pro.ereportbacken.model.dto.UserCreateRequestDTO;
 import com.pro.ereportbacken.model.dto.UserResponseDTO;
 import com.pro.ereportbacken.model.dto.UserUpdateRequestDTO;
 import com.pro.ereportbacken.model.pojo.AuthorizationOperationType;
-import com.pro.ereportbacken.model.pojo.AuthorizationProfile;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.UserStatus;
 import com.pro.ereportbacken.model.pojo.UserSystemKey;
 import com.pro.ereportbacken.model.pojo.UserNameSearchKeys;
 import com.pro.ereportbacken.model.pojo.UserOrganizationMoveStrategy;
-import com.pro.ereportbacken.repository.AuthorizationProfileRepository;
-import com.pro.ereportbacken.repository.AuthorizationProfileVersionRepository;
+import com.pro.ereportbacken.repository.PositionAssignmentRepository;
 import com.pro.ereportbacken.repository.OrgUnitRepository;
 import com.pro.ereportbacken.repository.UserRepository;
 import com.pro.ereportbacken.repository.UserWorkOrderPerformanceRepository;
@@ -57,8 +55,7 @@ public class UserService {
 
     private final UserRepository userRepository;
     private final PasswordEncoder passwordEncoder;
-    private final AuthorizationProfileRepository profileRepository;
-    private final AuthorizationProfileVersionRepository profileVersionRepository;
+    private final PositionAssignmentRepository positions;
     private final TenantContext tenantContext;
     private final DefaultTenantService defaultTenantService;
     private final OrgUnitRepository orgUnitRepository;
@@ -76,8 +73,7 @@ public class UserService {
 
     public UserService(UserRepository userRepository,
                        PasswordEncoder passwordEncoder,
-                       AuthorizationProfileRepository profileRepository,
-                       AuthorizationProfileVersionRepository profileVersionRepository,
+                       PositionAssignmentRepository positions,
                        TenantContext tenantContext,
                        DefaultTenantService defaultTenantService,
                        OrgUnitRepository orgUnitRepository,
@@ -94,8 +90,7 @@ public class UserService {
                        DepartmentService departmentService) {
         this.userRepository = userRepository;
         this.passwordEncoder = passwordEncoder;
-        this.profileRepository = profileRepository;
-        this.profileVersionRepository = profileVersionRepository;
+        this.positions = positions;
         this.tenantContext = tenantContext;
         this.defaultTenantService = defaultTenantService;
         this.orgUnitRepository = orgUnitRepository;
@@ -196,11 +191,21 @@ public class UserService {
                 tenantId,
                 users.stream().map(User::getDepartmentId).filter(Objects::nonNull).collect(Collectors.toSet())
         );
-        return userPage.map(user -> toUserResponseDTO(
-                user,
-                orgUnitNames.get(user.getOrgUnitId()),
-                user.getDepartmentId() == null ? null : departmentNames.get(user.getDepartmentId())
-        ));
+        var auth = org.springframework.security.core.context.SecurityContextHolder.getContext().getAuthentication();
+        var visible = users.stream().filter(user -> auth != null && auth.isAuthenticated()
+                && auth.getPrincipal() instanceof com.pro.ereportbacken.security.TenantUserDetails
+                && administrativeControlService.capability(user, AdministrativeControlAction.VIEW_AUTHORIZATION).allowed())
+                .map(User::getId).toList();
+        Map<UUID, List<String>> titles = visible.isEmpty() ? Map.of()
+                : positions.roster(tenantId, visible, UtcTime.now()).stream().collect(Collectors.groupingBy(
+                        PositionAssignmentRepository.RosterEntry::getMemberId,
+                        Collectors.mapping(PositionAssignmentRepository.RosterEntry::getTitle, Collectors.toList())));
+        return userPage.map(user -> {
+            var result = toUserResponseDTO(user, orgUnitNames.get(user.getOrgUnitId()),
+                    user.getDepartmentId() == null ? null : departmentNames.get(user.getDepartmentId()));
+            if (visible.contains(user.getId())) result.setPositionNames(titles.getOrDefault(user.getId(), List.of()));
+            return result;
+        });
     }
 
     public UserResponseDTO toUserResponseDTO(User user) {
@@ -238,7 +243,7 @@ public class UserService {
                 user.getDepartmentId(),
                 departmentName,
                 user.getAuthorizationVersion(),
-                isSystemProtected(user)
+                isSystemProtected(user), null
         );
         return response;
     }

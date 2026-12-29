@@ -1,3 +1,4 @@
+import { tenantSwitch, switchEnabled } from '../../../../shared/tenant-switches.ts';
 import PageHeading from '../../components/layout/PageHeading';
 import ListResultsBar, { ListPagination } from '../../components/layout/ListResultsBar';
 import ViewportTableContainer from '../../components/layout/ViewportTableContainer';
@@ -26,7 +27,6 @@ import { useAuth } from '../../hooks/useAuth';
 import { PERMISSIONS } from '../../constants/permissions';
 
 const TENANT_SCOPE = 'tenant';
-const IMAGE_REDACTION_SUBMISSION_CONFIG_KEY = 'media.image-redaction.submission-enabled';
 
 const toOrgScope = (orgUnitId) => `org:${orgUnitId}`;
 
@@ -45,13 +45,14 @@ const sourceLabel = (config) => {
 };
 
 function ConfigValue({ config }) {
-    if (config.configKey === IMAGE_REDACTION_SUBMISSION_CONFIG_KEY) {
-        const enabled = ['true', '1', 'yes'].includes(String(config.configValue || '').toLowerCase());
+    const setting = tenantSwitch(config.configKey);
+    if (setting) {
+        const enabled = switchEnabled(config.configValue);
         return (
             <Chip
                 size="small"
-                label={enabled ? '允许提交新任务' : '已停止提交新任务'}
-                color={enabled ? 'success' : 'warning'}
+                label={enabled ? setting.on : setting.off}
+                color={enabled ? 'success' : 'default'}
                 variant="outlined"
             />
         );
@@ -106,6 +107,7 @@ function ConfigActions({ config, canUpdate, canDelete, disabled, onEdit, onDelet
 // --- Config Form Dialog ---
 function ConfigFormDialog({ open, onClose, onSubmit, initialData, isEditMode, serverErrors, isLoading }) {
     const [formData, setFormData] = useState({ configKey: '', configValue: '', description: '' });
+    const setting = tenantSwitch(formData.configKey);
     const [errors, setErrors] = useState({});
 
     useEffect(() => {
@@ -171,12 +173,12 @@ function ConfigFormDialog({ open, onClose, onSubmit, initialData, isEditMode, se
                     required
                     disabled={isEditMode || isLoading} // 编辑时键不可改
                 />
-                {formData.configKey === IMAGE_REDACTION_SUBMISSION_CONFIG_KEY ? (
+                {setting ? (
                     <Box sx={{ mt: 1.5, mb: 1 }}>
                         <FormControlLabel
                             control={(
                                 <Switch
-                                    checked={['true', '1', 'yes'].includes(String(formData.configValue || '').toLowerCase())}
+                                    checked={switchEnabled(formData.configValue)}
                                     onChange={(event) => {
                                         setFormData(prev => ({
                                             ...prev,
@@ -189,10 +191,10 @@ function ConfigFormDialog({ open, onClose, onSubmit, initialData, isEditMode, se
                                     disabled={isLoading}
                                 />
                             )}
-                            label="允许主体服务提交新的图片脱敏任务"
+                            label={setting.label}
                         />
                         <FormHelperText>
-                            关闭后，已提交给图像服务的任务继续处理；新图片先记录为待提交，不会暴露原图。
+                            {setting.hint}
                         </FormHelperText>
                     </Box>
                 ) : (

@@ -29,6 +29,9 @@ public class UserResponseDTO {
     private String departmentName;
     private Long authorizationVersion;
     private boolean systemProtected;
+    // null 表示未请求或不可查看，空数组表示未登记岗位。
+    @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private java.util.List<String> positionNames;
 
 }
 

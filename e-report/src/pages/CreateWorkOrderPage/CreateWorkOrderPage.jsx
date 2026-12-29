@@ -3,6 +3,7 @@ import PageTitle from '../../components/layout/PageTitle';
 import React, { useState } from 'react';
 import { Container, Typography, Alert, Snackbar } from '@mui/material';
 import WorkOrderForm from '../../components/WorkOrderForm/WorkOrderForm';
+import { fetchMapPickerPolicy } from '../../services/sessionLocationApiService';
 import { submitWorkOrder } from '../../services/workOrderApiService';
 import { WORK_ORDER_TYPE_CODES, REPORT_PAGE_CONFIGS } from '../../constants/workOrderCatalog';
 import { formatApiErrorMessage } from '../../utils/formatApiErrorMessage';
@@ -24,6 +25,7 @@ function CreateWorkOrderPage({ reportType = WORK_ORDER_TYPE_CODES.NETWORK_FAULT 
             priority: formDataFromForm.priority,
             location: formDataFromForm.location,
             gpsCoordinates: formDataFromForm.gpsCoordinates,
+            ...(formDataFromForm.mapPicked ? { mapPicked: true } : {}),
             reason: formDataFromForm.reason,
             phone: formDataFromForm.phone,
             contactPerson: formDataFromForm.contactPerson,
@@ -33,6 +35,16 @@ function CreateWorkOrderPage({ reportType = WORK_ORDER_TYPE_CODES.NETWORK_FAULT 
         }
 
         try {
+            // 在上传附件前复核，避免填单过程中开关关闭后白白上传大文件。
+            if (workOrderData.mapPicked) {
+                const policy = await fetchMapPickerPolicy().catch(() => null);
+                if (policy?.data?.enabled !== true) {
+                    const message = '地图选点当前不可用，请改用地址搜索、坐标输入或设备定位。';
+                    setSubmissionResult({ success: false, message, mapPickerUnavailable: true });
+                    setSnackbarOpen(true);
+                    return;
+                }
+            }
             const response = await submitWorkOrder(workOrderData, filesFromForm || [], {
                 onProgress: (progress) => setSubmissionStage(
                     `正在上传现场材料 ${progress.fileIndex + 1}/${progress.fileCount}`

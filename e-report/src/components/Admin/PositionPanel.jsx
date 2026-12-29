@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 
 import {
-    ACTIONS, KINDS, canUpgrade, choosePosition, diagnosisQuery, filterSources,
+    ACTIONS, KINDS, canUpgrade, choosePosition, currentPositions, diagnosisQuery, filterSources,
     initialPositionDraft, positionOptions, positionRequest, scopeDirectory, scopeLabel,
 } from '../../../../shared/position-workflow.ts';
 import apiClient from '../../services/apiClient';
@@ -45,17 +45,18 @@ function Sources({ sources, onDiagnose }) {
     );
 }
 
-function PositionEditor({ url, edit, view, onClose, onApplied }) {
+function PositionEditor({ url, edit, view, person, onClose, onApplied }) {
     const { action, assignment } = edit;
-    const [draft, setDraft] = useState(() => initialPositionDraft(edit));
+    const [draft, setDraft] = useState(() => initialPositionDraft(edit, view));
     const [review, setReview] = useState(null);
     const [error, setError] = useState('');
     const [working, setWorking] = useState(false);
     const [directory, setDirectory] = useState(null);
     const [showRanges, setShowRanges] = useState(false);
     const delegated = draft.kind === 'DELEGATION';
-    const options = positionOptions(view, delegated);
-    const selected = options.find(option => option.profileId === draft.profileId);
+    const current = currentPositions(view);
+    const options = assignment ? positionOptions(view, delegated) : current.available(delegated);
+    const selected = view.options.find(option => option.profileId === draft.profileId);
     const directoryName = !assignment && scopeDirectory(draft.scope);
     const request = positionRequest(view, edit, draft);
     const patch = fields => setDraft(current => ({ ...current, ...fields }));
@@ -99,16 +100,17 @@ function PositionEditor({ url, edit, view, onClose, onApplied }) {
             <DialogTitle>{ACTIONS[action]}{review && ' · 确认变更'}</DialogTitle>
             <DialogContent dividers>
                 <Stack spacing={2} sx={{ pt: 0.5, overflowWrap: 'anywhere' }}>
+                    <Typography variant="subtitle2">{person}</Typography>
                     {error && <Alert severity="error">{error}</Alert>}
                     {assignment && (
                         <Typography fontWeight={700}>
                             {assignment.displayName} · {KINDS[assignment.kind]} · V{assignment.version}
-                            {action === 'UPGRADE' && ` → V${selected.version}`}
+                            {action === 'UPGRADE' && ` → V${selected?.version}`}
                         </Typography>
                     )}
                     {review ? (
                         <>
-                            {!assignment && <Typography>{selected.displayName} · V{selected.version} · {KINDS[draft.kind]}</Typography>}
+                            {!assignment && <Typography>{selected?.displayName || '岗位已更新'} · V{review.request.expectedVersion} · {KINDS[draft.kind]}</Typography>}
                             <Typography variant="body2">
                                 {scopeLabel(draft.scope, draft.scopeIds)} · {expiry(draft.expiresAt)}
                             </Typography>
@@ -129,16 +131,21 @@ function PositionEditor({ url, edit, view, onClose, onApplied }) {
                                             size="small" options={options} value={selected || null}
                                             getOptionLabel={option => `${option.displayName} · V${option.version}`}
                                             onChange={(_, option) => { setDraft(choosePosition(view, draft, option?.profileId || '')); setError(''); }}
-                                            renderInput={params => <TextField {...params} label="岗位" required />}
+                                            renderInput={params => <TextField {...params} label="选择岗位" placeholder="搜索岗位名称" autoFocus required />}
                                         />
-                                        {selected && <Typography variant="body2" color="text.secondary">包含 {selected.permissions.length} 项权限，预览时可核对实际生效范围。</Typography>}
-                                        {!delegated && (
-                                            <TextField select size="small" label="任职类型" value={draft.kind}
-                                                       onChange={event => patch({ kind: event.target.value })}>
-                                                {['PRIMARY', 'SECONDARY', 'TEMPORARY'].map(kind => <MenuItem key={kind} value={kind}>{KINDS[kind]}</MenuItem>)}
-                                            </TextField>
+                                        {selected && <Typography variant="body2" color="text.secondary">{selected.permissions.length} 项权限 · {scopeLabel(draft.scope)}</Typography>}
+                                        {selected && !delegated && current.primary && (
+                                            <Typography variant="body2" color="text.secondary">
+                                                已有主岗位「{current.primary.displayName}」，可增加兼任或临时岗位。
+                                            </Typography>
                                         )}
                                         {!delegated && selected && (
+                                            <TextField select size="small" label="任职类型" value={draft.kind}
+                                                       onChange={event => patch({ kind: event.target.value })}>
+                                                {current.kinds.map(kind => <MenuItem key={kind} value={kind}>{KINDS[kind]}</MenuItem>)}
+                                            </TextField>
+                                        )}
+                                        {!delegated && selected && selected.scopes.length > 1 && (
                                             <TextField select size="small" label="数据范围" value={draft.scope}
                                                        onChange={event => {
                                                            setDirectory(null);
@@ -151,7 +158,7 @@ function PositionEditor({ url, edit, view, onClose, onApplied }) {
                                         {!delegated && !!selected?.ranges?.length && (
                                             <Stack spacing={1}>
                                                 <Button size="small" onClick={() => setShowRanges(!showRanges)}>
-                                                    {showRanges ? '收起' : '按动作调整范围'}（已调整 {Object.values(draft.actionScopes).filter(Boolean).length} 项）
+                                                    {showRanges ? '收起' : '高级 · 单独调整范围'}（已调整 {Object.values(draft.actionScopes).filter(Boolean).length} 项）
                                                 </Button>
                                                 {showRanges && selected.ranges.map(item => (
                                                     <TextField key={item.permissionName} select size="small" label={item.displayName}
@@ -194,7 +201,7 @@ function PositionEditor({ url, edit, view, onClose, onApplied }) {
                 <Button disabled={working} onClick={onClose}>取消</Button>
                 {review && <Button disabled={working} onClick={() => setReview(null)}>返回修改</Button>}
                 <Button variant="contained" disabled={working || (!review && !request)} onClick={submit}
-                        color={review ? 'warning' : 'primary'}>{review ? '确认应用' : '预览变更'}</Button>
+                        color={review ? 'warning' : 'primary'}>{review ? '确认变更' : '预览变更'}</Button>
             </DialogActions>
         </Dialog>
     );
@@ -246,12 +253,13 @@ function DiagnosisDialog({ url, initialPermission, onClose }) {
     );
 }
 
-export default function PositionPanel({ userId, editable, onApplied }) {
+export default function PositionPanel({ userId, person, editable, onApplied }) {
     const url = `/admin/users/${userId}/positions`;
     const [view, setView] = useState(null);
     const [error, setError] = useState('');
     const [attempt, setAttempt] = useState(0);
     const [edit, setEdit] = useState(null);
+    const [showExpired, setShowExpired] = useState(false);
     const [showSources, setShowSources] = useState(false);
     const [diagnose, setDiagnose] = useState(null);
 
@@ -271,28 +279,40 @@ export default function PositionPanel({ userId, editable, onApplied }) {
         }>{error}</Alert>
     );
     if (!view) return <CircularProgress size={20} aria-label="加载岗位" />;
+    const current = currentPositions(view);
+    const rows = [...current.roles, ...current.delegations, ...(showExpired ? current.expired : [])];
     return (
         <Paper variant="outlined" sx={{ p: 2, mb: 1.5 }}>
             <Stack spacing={1.5}>
                 <Stack {...rowProps}>
-                    <Typography variant="h6" sx={{ fontWeight: 700, flex: 1 }}>岗位与管理范围</Typography>
+                    <Box sx={{ flex: 1 }}>
+                        <Typography variant="h6" sx={{ fontWeight: 700 }}>岗位与管理范围</Typography>
+                        <Typography variant="body2" color="text.secondary">
+                            生效岗位 {current.roles.filter(r => r.active).length} · 有效委派 {current.delegations.filter(r => r.active).length}
+                        </Typography>
+                    </Box>
                     <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
                         <Button size="small" onClick={() => setDiagnose('')}>权限诊断</Button>
-                        {editable && positionOptions(view, true).length > 0 &&
-                            <Button size="small" variant="outlined" onClick={() => setEdit({ action: 'DELEGATE' })}>添加委派</Button>}
-                        {editable && positionOptions(view, false).length > 0 &&
-                            <Button size="small" variant="contained" onClick={() => setEdit({ action: 'ASSIGN' })}>添加岗位</Button>}
+                        {editable && current.available(true).length > 0 &&
+                            <Button size="small" variant="outlined" onClick={() => setEdit({ action: 'DELEGATE' })}>委派分配权</Button>}
+                        {editable && current.available(false).length > 0 &&
+                            <Button size="small" variant="contained" onClick={() => setEdit({ action: 'ASSIGN' })}>{current.roles.length ? '添加岗位' : '分配岗位'}</Button>}
                     </Stack>
                 </Stack>
-                {view.assignments.length === 0 && <Typography color="text.secondary">暂无岗位任职或委派。直接授权单独保留。</Typography>}
+                {editable && current.available(true).length > 0 && (
+                    <Typography variant="body2" color="text.secondary">
+                        <strong>分配岗位</strong>让本人办理业务。<strong>委派分配权</strong>让本人给本部门其他成员安排指定岗位，自己不会获得该岗位的业务权限。
+                    </Typography>
+                )}
+                {!current.roles.length && <Typography color="text.secondary">尚未分配岗位。</Typography>}
                 <Stack divider={<Divider />}>
-                    {view.assignments.map(assignment => (
+                    {rows.map(assignment => (
                         <Box key={assignment.id} sx={{ py: 1, overflowWrap: 'anywhere' }}>
                             <Stack {...rowProps}>
-                                <Chip size="small" label={KINDS[assignment.kind]} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }} />
+                                <Chip size="small" label={KINDS[assignment.kind]} color={assignment.kind === 'PRIMARY' && assignment.active ? 'primary' : 'default'} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }} />
                                 <Box sx={{ flex: 1 }}>
                                     <Typography variant="body2" fontWeight={700}>
-                                        {assignment.displayName} · V{assignment.version}{!assignment.active && ' · 未生效'}
+                                        {assignment.displayName} · V{assignment.version}{current.expired.includes(assignment) ? ' · 已到期' : !assignment.active && ' · 已暂停'}
                                     </Typography>
                                     <Typography variant="body2" color="text.secondary">
                                         {scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}
@@ -300,19 +320,23 @@ export default function PositionPanel({ userId, editable, onApplied }) {
                                 </Box>
                                 {editable && canUpgrade(view, assignment) &&
                                     <Button size="small" onClick={() => setEdit({ action: 'UPGRADE', assignment })}>升级版本</Button>}
-                                {editable && assignment.canRevoke &&
+                                {editable && assignment.canRevoke && !current.expired.includes(assignment) &&
                                     <Button size="small" color="error" onClick={() => setEdit({ action: 'REVOKE', assignment })}>撤销</Button>}
                             </Stack>
                         </Box>
                     ))}
                 </Stack>
+                {!!current.expired.length && <Button sx={{ alignSelf: 'flex-start' }} aria-expanded={showExpired}
+                    onClick={() => setShowExpired(!showExpired)}>
+                    {showExpired ? '收起到期记录' : `查看到期记录（${current.expired.length}）`}
+                </Button>}
                 {view.suggestions.length > 0 && <Alert severity="info">{view.suggestions.join(' · ')}</Alert>}
                 <Button sx={{ alignSelf: 'flex-start' }} onClick={() => setShowSources(!showSources)} aria-expanded={showSources}>
                     {showSources ? '收起权限来源' : `查看权限来源与范围（${view.sources.length}）`}
                 </Button>
                 {showSources && <Sources sources={view.sources} onDiagnose={setDiagnose} />}
             </Stack>
-            {edit && <PositionEditor url={url} edit={edit} view={view} onClose={() => setEdit(null)} onApplied={onApplied} />}
+            {edit && <PositionEditor url={url} edit={edit} person={person} view={view} onClose={() => setEdit(null)} onApplied={() => { setEdit(null); setAttempt(value => value + 1); onApplied(); }} />}
             {diagnose !== null && <DiagnosisDialog url={url} initialPermission={diagnose} onClose={() => setDiagnose(null)} />}
         </Paper>
     );

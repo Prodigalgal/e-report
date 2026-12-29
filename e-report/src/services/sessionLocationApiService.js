@@ -13,7 +13,9 @@ export const fetchSessionSituationMap = () => apiClient.get('/admin/session-situ
  * 与管理员地图接口分开：报单人员不持有地点查看权限，若复用上面那条会 403，
  * 导致提取器里不依赖地图的粘贴识别路径也一并失效。此接口只返回地图密钥，不含任何位置数据。
  */
-export const fetchMapConfig = () => apiClient.get('/location/map-config');
+export const fetchMapConfig = (options) => apiClient.get('/location/map-config', options);
+
+export const fetchMapPickerPolicy = (options) => apiClient.get('/location/picker-policy', options);
 
 /**
  * 识别粘贴文本中的经纬度并转换为系统契约。

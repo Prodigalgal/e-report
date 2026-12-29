@@ -116,7 +116,8 @@ public class SecurityConfig {
 
                         .requestMatchers(HttpMethod.POST, "/work-orders")
                         .hasAnyAuthority(PermissionCatalog.reportPermissions().toArray(String[]::new))
-                        .requestMatchers(HttpMethod.GET, "/location/reverse-geocode")
+                        .requestMatchers(HttpMethod.GET, "/location/reverse-geocode",
+                                "/location/picker-policy", "/location/map-config")
                         .hasAnyAuthority(PermissionCatalog.reportPermissions().toArray(String[]::new))
                         .requestMatchers(HttpMethod.GET, "/work-orders/statistics", "/work-orders/statistics/scopes")
                         .hasAuthority(PermissionCatalog.DASHBOARD_STATISTICS_VIEW)

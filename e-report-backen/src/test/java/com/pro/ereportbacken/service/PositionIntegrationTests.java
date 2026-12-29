@@ -18,6 +18,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import org.springframework.data.domain.PageRequest;
 
 import static com.pro.ereportbacken.security.PermissionCatalog.*;
 import static org.assertj.core.api.Assertions.*;
@@ -27,6 +28,7 @@ import static org.assertj.core.api.Assertions.*;
 @Transactional
 class PositionIntegrationTests {
     @Autowired PositionService service;
+    @Autowired UserService userService;
     @Autowired PositionCatalog catalog;
     @Autowired AuthorizationProfileService profiles;
     @Autowired UserRepository users;
@@ -59,6 +61,25 @@ class PositionIntegrationTests {
     }
 
     @AfterEach void clear() { SecurityContextHolder.clearContext(); }
+
+    @Test
+    void rosterShowsOnlyCurrentAppointmentsToAuthorizedViewers() {
+        var assignment = apply(employee, assign(worker, Kind.PRIMARY, "DEFAULT")).assignments().getFirst();
+        apply(employee, new Command(Action.DELEGATE, null, worker.id(), Kind.DELEGATION,
+                "DEPARTMENT", Set.of(), null, "委派", worker.version(), null));
+        assertThat(roster()).containsExactly(worker.name());
+        grant(manager, USER_MANAGE_VIEW, false);
+        login(manager);
+        assertThat(roster()).isNull();
+        login(admin);
+        apply(employee, revoke(assignment.id()));
+        assertThat(roster()).isEmpty();
+    }
+
+    private List<String> roster() {
+        return userService.findAllUserResponses(employee.getUsername(), org, UserStatus.ACTIVE,
+                PageRequest.of(0, 10), false).getContent().getFirst().getPositionNames();
+    }
 
     @Test
     void pinnedSourcesSurviveRevokingOneAndRejectStalePreview() {

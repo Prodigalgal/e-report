@@ -706,7 +706,7 @@ function AdminUserManagementPage() {
             const response = await apiClient.post('/admin/users', formDataFromDialog);
             setOpenUserDialog(false);
             setUserFormServerErrors(null);
-            setSnackbar({ open: true, message: `用户 ${formDataFromDialog.username} 已创建，请继续配置岗位授权。`, severity: 'success' });
+            setSnackbar({ open: true, message: `用户 ${formDataFromDialog.username} 已创建，请在详情页分配岗位。`, severity: 'success' });
             navigate(`/admin/user-management/${response.data.id}`);
         } catch (err) {
             console.error("Failed to save user:", err.response?.data || err);
@@ -1009,7 +1009,7 @@ function AdminUserManagementPage() {
                                 {[
                                     ['所属组织', user.orgUnitName || '-'], ['所属部门', user.departmentName || '组织直属'],
                                     ['手机号', user.phone || '未补录'], ['邮箱', user.email || '未补录'],
-                                    ['授权版本', `v${user.authorizationVersion ?? 0}`], ['创建时间', formatDate(user.createdAt, 'zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })],
+                                    ['登记岗位', user.positionNames?.join('、') || (user.positionNames ? '未登记' : '—')], ['创建时间', formatDate(user.createdAt, 'zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })],
                                 ].map(([label, value]) => <Box key={label} sx={{ minWidth: 0 }}>
                                     <Typography variant="caption" color="text.secondary">{label}</Typography>
                                     <Typography variant="body2" sx={{ overflowWrap: 'anywhere' }}>{value}</Typography>
@@ -1026,7 +1026,7 @@ function AdminUserManagementPage() {
                             <TableHead>
                                 <TableRow sx={{ '& th': { fontWeight: 'bold' } }}>
                                     <TableCell>用户名</TableCell><TableCell>姓名</TableCell><TableCell>联系方式</TableCell>
-                                    <TableCell>所属组织</TableCell><TableCell>授权版本</TableCell><TableCell>状态</TableCell><TableCell>创建时间</TableCell>
+                                    <TableCell>所属组织</TableCell><TableCell>登记岗位</TableCell><TableCell>状态</TableCell><TableCell>创建时间</TableCell>
                                     <TableCell align="center">操作</TableCell>
                                 </TableRow>
                             </TableHead>
@@ -1043,7 +1043,19 @@ function AdminUserManagementPage() {
                                             <Typography variant="body2">{user.orgUnitName || '-'}</Typography>
                                             <Typography variant="caption" color="text.secondary">{user.departmentName || '组织直属'}</Typography>
                                         </TableCell>
-                                        <TableCell>v{user.authorizationVersion ?? 0}</TableCell>
+                                        <TableCell sx={{ minWidth: 124, maxWidth: 220 }}>
+                                            {user.positionNames?.length ? (
+                                                <Tooltip title={user.positionNames.join('、')}>
+                                                    <Button size="small" disabled={isSubmitting || user.status === 'DELETED'}
+                                                        sx={{ textAlign: 'left', px: 0, justifyContent: 'flex-start' }}
+                                                        onClick={() => handleOpenUserDetail(user)}>
+                                                        {user.positionNames[0]}{user.positionNames.length > 1 && ` 等 ${user.positionNames.length} 岗`}
+                                                    </Button>
+                                                </Tooltip>
+                                            ) : <Typography variant="body2" color="text.secondary">
+                                                {user.positionNames ? '未登记' : '—'}
+                                            </Typography>}
+                                        </TableCell>
                                         <TableCell><Chip label={USER_STATUS_LABELS[user.status] || user.status} color={getStatusChipColor(user.status)} size="small" variant={user.status === 'DELETED' ? "outlined" : "filled"}/></TableCell>
                                         <TableCell>{formatDate(user.createdAt, 'zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })}</TableCell>
                                         <TableCell align="center">

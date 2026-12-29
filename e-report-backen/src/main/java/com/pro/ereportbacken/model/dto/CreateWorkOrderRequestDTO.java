@@ -27,6 +27,9 @@ public class CreateWorkOrderRequestDTO {
     @Size(max = 100, message = "定位坐标长度不能超过100字符")
     private String gpsCoordinates;
 
+    // 仅标记地图点选和拖动，兼容未声明来源的历史客户端。
+    private boolean mapPicked;
+
     @NotBlank(message = "故障原因不能为空")
     @Size(max = 5000, message = "故障原因长度不能超过5000字符")
     private String reason;

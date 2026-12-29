@@ -19,6 +19,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.cache.Cache;
+import org.springframework.security.access.AccessDeniedException;
 import org.springframework.cache.CacheManager;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.domain.Page;
@@ -76,6 +77,8 @@ public class AppConfigService {
         ensureDefaultConfig(AppConfigConstant.PASSWORD_POLICY_REQUIRE_LOWERCASE, "true", "密码是否必须包含小写字母");
         ensureDefaultConfig(AppConfigConstant.PASSWORD_POLICY_REQUIRE_DIGIT, "true", "密码是否必须包含数字");
         ensureDefaultConfig(AppConfigConstant.PASSWORD_POLICY_REQUIRE_SPECIAL, "true", "密码是否必须包含特殊字符");
+        ensureDefaultConfig(AppConfigConstant.MAP_PICKER_ENABLED, "false",
+                "工单地图选点（关闭后仍可搜索地址、粘贴或手动输入坐标、使用设备定位）");
         ensureDefaultConfig(
                 AppConfigConstant.IMAGE_REDACTION_SUBMISSION_ENABLED,
                 "true",
@@ -458,7 +461,7 @@ public class AppConfigService {
                                                       UUID orgUnitId,
                                                       boolean retainSensitiveValue) {
         if (AppConfigConstant.isTenantWideOnlyKey(configKey) && orgUnitId != null) {
-            throw new IllegalArgumentException("图片脱敏提交开关只能在租户默认配置中修改，不能按组织覆盖。");
+            throw new IllegalArgumentException(switchName(configKey) + "只能在租户默认配置中修改，不能按组织覆盖。");
         }
         if (retainSensitiveValue && !isKeySensitive(configKey)) {
             throw new IllegalArgumentException("只有敏感配置可以保留现有值。");
@@ -513,7 +516,7 @@ public class AppConfigService {
     @Transactional
     public void deleteScopedConfig(String configKey, UUID orgUnitId) {
         if (AppConfigConstant.isTenantWideOnlyKey(configKey) && orgUnitId != null) {
-            throw new IllegalArgumentException("图片脱敏提交开关只能在租户默认配置中修改，不能按组织覆盖。");
+            throw new IllegalArgumentException(switchName(configKey) + "只能在租户默认配置中修改，不能按组织覆盖。");
         }
         if (orgUnitId == null) {
             deleteConfig(configKey);
@@ -553,13 +556,29 @@ public class AppConfigService {
         cacheInvalidationService.clearAfterCommit(CacheNames.APP_CONFIG);
     }
 
+    @Transactional(readOnly = true)
+    public boolean mapPickerEnabled() {
+        return getTenantConfigValueAsBoolean(tenantContext.requireTenantId(), AppConfigConstant.MAP_PICKER_ENABLED, false);
+    }
+
+    @Transactional(readOnly = true)
+    public void requireMapPickerEnabled() {
+        if (!mapPickerEnabled()) {
+            throw new AccessDeniedException("管理员已关闭地图选点，请改用地址搜索、坐标输入或设备定位。");
+        }
+    }
+
+    private String switchName(String key) {
+        return AppConfigConstant.MAP_PICKER_ENABLED.equals(key) ? "工单地图选点开关" : "图片脱敏提交开关";
+    }
+
     private void validateKnownConfigValue(String configKey, String configValue) {
         if (!AppConfigConstant.isTenantWideOnlyKey(configKey)) {
             return;
         }
         String normalized = configValue == null ? "" : configValue.trim();
         if (!Set.of("true", "false", "1", "0", "yes", "no").contains(normalized.toLowerCase(Locale.ROOT))) {
-            throw new IllegalArgumentException("图片脱敏提交开关只能填写 true/false（也接受 1/0、yes/no）。");
+            throw new IllegalArgumentException(switchName(configKey) + "只能填写 true/false（也接受 1/0、yes/no）。");
         }
     }
 

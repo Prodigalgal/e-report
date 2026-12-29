@@ -363,7 +363,7 @@ function UserForm({
         helperText="可选；邮件通知优先使用此地址"
       />
       <Text style={{ color: colors.muted }}>新用户创建后默认启用。</Text>
-      <Text style={{ color: colors.muted }}>保存后进入用户详情，可通过岗位模板或单条方式追加原子权限。</Text>
+      <Text style={{ color: colors.muted }}>保存后进入用户详情，选择岗位并预览权限范围。</Text>
       <View style={{ flexDirection: 'row', gap: 8 }}>
         <AppButton title={isSaving ? '保存中' : '保存'} onPress={onSubmit} disabled={isSaving} loading={isSaving} />
         <AppButton title="取消" onPress={onCancel} variant="secondary" disabled={isSaving} />
@@ -397,7 +397,9 @@ function UserCard({
         </View>
         <StatusPill status={user.status} />
       </View>
-      <Text style={{ color: colors.muted }}>授权版本：v{user.authorizationVersion ?? 0}</Text>
+      {user.positionNames && <Text style={{ color: colors.text, fontWeight: '700' }}>
+        登记岗位　{user.positionNames.join('、') || '未登记'}
+      </Text>}
       <Text selectable style={{ color: colors.muted }}>
         联系方式：{user.phone || '未补录'}{user.email ? ` · ${user.email}` : ''}
       </Text>
