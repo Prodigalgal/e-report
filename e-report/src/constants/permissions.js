@@ -87,7 +87,8 @@ export const WORK_ORDER_CLAIM_PERMISSIONS = Object.values(WORK_ORDER_PERMISSIONS
 export const WORK_ORDER_ASSIGN_PERMISSIONS = Object.values(WORK_ORDER_PERMISSIONS_BY_TYPE).map(permissions => permissions.assignmentCreate);
 export const WORK_ORDER_REASSIGN_PERMISSIONS = Object.values(WORK_ORDER_PERMISSIONS_BY_TYPE).map(permissions => permissions.assignmentReassign);
 export const WORK_ORDER_VERIFY_PERMISSIONS = Object.values(WORK_ORDER_PERMISSIONS_BY_TYPE)
-    .flatMap(permissions => [permissions.verificationApprove, permissions.verificationReject]);
+    .flatMap(permissions => [permissions.verificationApprove, permissions.verificationReject,
+        permissions.reporterApprove, permissions.reporterReject]);
 export const WORK_ORDER_TRANSFER_PERMISSIONS = Object.values(WORK_ORDER_PERMISSIONS_BY_TYPE)
     .flatMap(permissions => [permissions.transferCreate, permissions.transferAccept, permissions.transferReject, permissions.transferCancel]);
 export const WORK_ORDER_MANAGEMENT_PERMISSIONS = [

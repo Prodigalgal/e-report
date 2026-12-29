@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   buildAuthorizationDiffRows,
+  collectExcludedPermissionNames,
   filterAuthorizationGrants,
   filterPermissionOptions,
 } from '../src/features/admin/authorization-editor-workflow.ts';
@@ -44,4 +45,31 @@ test('APP 预览按逐权限 Diff 展开且调整只显示变化字段', () => {
   });
   assert.equal(rows.length, 3);
   assert.deepEqual(rows[1].fields.map(field => field.field), ['parentGrantId', 'grantOption']);
+});
+
+test('追加时排除现有、暂停及排队的权限，调整时保留原值', () => {
+  const grants = [
+    { status: 'ACTIVE', permissionName: 'a' },
+    { status: 'SUSPENDED_UPSTREAM', permissionName: 'b' },
+    { status: 'REVOKED', permissionName: 'c' },
+  ];
+  const staged = [
+    { type: 'GRANT_PERMISSION', permissionName: 'd' },
+    { type: 'ADJUST_PERMISSION', permissionName: 'e' },
+    { type: 'REVOKE_PERMISSION', permissionName: 'a' },
+    { type: 'APPLY_TEMPLATE', permissionNames: ['f', 'a'] },
+  ];
+  const options = [...'abcdef'].map(name => ({ name, displayName: name }));
+  const excluded = collectExcludedPermissionNames(grants, staged);
+  assert.deepEqual(filterPermissionOptions(options, '', excluded), [options[2]]);
+  assert.deepEqual(filterPermissionOptions(options, 'b', excluded), []);
+  assert.deepEqual(filterPermissionOptions(options, '', collectExcludedPermissionNames(grants, staged, grants[0])),
+    [options[0], options[2]]);
+  assert.equal(filterPermissionOptions(options, '', collectExcludedPermissionNames([], [])).length, 6);
+});
+
+test('在截取 50 个候选前过滤已授权项', () => {
+  const options = Array.from({ length: 51 }, (_, n) => ({ name: String(n), displayName: String(n) }));
+  const excluded = new Set(options.slice(0, 50).map(option => option.name));
+  assert.deepEqual(filterPermissionOptions(options, '', excluded), [options[50]]);
 });

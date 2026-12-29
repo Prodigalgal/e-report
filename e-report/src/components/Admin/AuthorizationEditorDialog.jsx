@@ -15,6 +15,7 @@ import {
     AUTHORIZATION_DIFF_FIELD_LABELS,
     AUTHORIZATION_DIFF_KIND_META,
     buildAuthorizationDiffRows,
+    collectExcludedPermissionNames,
     filterAuthorizationGrants,
     filterPermissionOptions,
     formatAuthorizationDiffValue,
@@ -143,7 +144,12 @@ export default function AuthorizationEditorDialog({ open, userId, onClose, onApp
     const selectedTemplate = templateById.get(templateDraft.templateId) || null;
     const selectedPermission = permissionByName.get(permissionDraft.permissionName) || null;
     const visibleGrants = filterAuthorizationGrants(authorization?.grants, grantSearch);
-    const filteredPermissions = filterPermissionOptions(options?.permissions, permissionSearch);
+    const excludedNames = useMemo(
+        () => collectExcludedPermissionNames(authorization?.grants, operations, editingGrant),
+        [authorization?.grants, operations, editingGrant],
+    );
+    const filteredPermissions = filterPermissionOptions(options?.permissions, permissionSearch, excludedNames);
+    const hasAvailablePermissions = options?.permissions.some(permission => !excludedNames.has(permission.name));
     const hasDelegablePermissions = (options?.permissions?.length || 0) > 0;
     const hasDelegableTemplates = (options?.templates?.length || 0) > 0;
 
@@ -264,7 +270,7 @@ export default function AuthorizationEditorDialog({ open, userId, onClose, onApp
             setPlan(response.data);
             setStep(1);
         } catch (planError) {
-            setError(formatApiErrorMessage(planError, '授权变更预检失败，请修正后重试。'));
+            setError(formatApiErrorMessage(planError, '授权变更预检失败，请修正后重试。') + ' 如授权已变更，请重新打开编辑器刷新。');
         } finally {
             setSaving(false);
         }
@@ -383,6 +389,8 @@ export default function AuthorizationEditorDialog({ open, userId, onClose, onApp
                 open={permissionEditorOpen}
                 editingGrant={editingGrant}
                 permissions={filteredPermissions}
+                hasAvailablePermissions={hasAvailablePermissions}
+                hasDelegablePermissions={hasDelegablePermissions}
                 selectedPermission={selectedPermission}
                 permissionSearch={permissionSearch}
                 onPermissionSearchChange={setPermissionSearch}
@@ -417,7 +425,7 @@ function TemplateEditorDialog({
             <DialogTitle>追加岗位模板</DialogTitle>
             <DialogContent dividers>
                 <Stack spacing={2}>
-                    <Alert severity="info">岗位模板只用于一次性批量追加原子权限；保存后不再与模板绑定。</Alert>
+                    <Alert severity="info">模板仅一次性追加直接授权，不会建立岗位任职。已有权限保留原设置。如需转授，请先单独调整已有的不可转授权限。上游失效的授权须先恢复或撤销。</Alert>
                     {templates.length === 0 ? (
                         <Alert severity="warning">当前账号没有能够完整委派的岗位模板。</Alert>
                     ) : null}
@@ -433,7 +441,7 @@ function TemplateEditorDialog({
                     {selectedTemplate ? (
                         <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
                             <Typography variant="subtitle2" sx={{ px: 1.5, py: 1, bgcolor: 'action.hover' }}>
-                                将追加的权限（{selectedTemplate.permissionNames.length}）
+                                模板包含的权限（{selectedTemplate.permissionNames.length}）
                             </Typography>
                             <Stack divider={<Divider flexItem />} sx={{ maxHeight: 240, overflowY: 'auto' }}>
                                 {selectedTemplate.permissionNames.map(permissionName => {
@@ -467,7 +475,7 @@ function TemplateEditorDialog({
 }
 
 function PermissionEditorDialog({
-    open, editingGrant, permissions, selectedPermission, permissionSearch,
+    open, editingGrant, permissions, selectedPermission, permissionSearch, hasAvailablePermissions, hasDelegablePermissions,
     onPermissionSearchChange, draft, onDraftChange, onClose, onConfirm,
 }) {
     return (
@@ -475,11 +483,16 @@ function PermissionEditorDialog({
             <DialogTitle>{editingGrant ? `调整权限 · ${editingGrant.permissionDisplayName}` : '追加单条权限'}</DialogTitle>
             <DialogContent dividers>
                 <Stack spacing={2}>
-                    {permissions.length === 0 && !permissionSearch.trim() ? (
-                        <Alert severity="warning">当前账号没有 <code>grantOption=true</code> 的可转授权原子权限。</Alert>
+                    {!hasDelegablePermissions ? (
+                        <Alert severity="warning">当前账号没有可转授的原子权限。</Alert>
+                    ) : !hasAvailablePermissions ? (
+                        <Alert severity="info">可选权限均已授予该用户或已在待变更清单中。请在当前直接授权中调整有效期或转授能力。</Alert>
                     ) : null}
                     <Autocomplete
                         autoHighlight
+                        disabled={!hasAvailablePermissions}
+                        noOptionsText="没有匹配的原子权限"
+                        filterOptions={choices => choices}
                         options={permissions}
                         value={selectedPermission}
                         inputValue={permissionSearch}
@@ -554,7 +567,7 @@ function AuthorizationGrantList({ grants, onAdjust, onRevoke, onReattach }) {
     return (
         <Paper variant="outlined" sx={{ overflow: 'hidden' }}>
             <Typography variant="subtitle2" sx={{ px: 1.5, py: 1.25, bgcolor: 'action.hover', fontWeight: 750 }}>
-                当前 Grant 清单（{grants.length}）
+                当前直接授权（{grants.length}）
             </Typography>
             <Stack divider={<Divider flexItem />}>
                 {grants.map(grant => {

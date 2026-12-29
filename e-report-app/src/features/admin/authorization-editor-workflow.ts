@@ -21,14 +21,35 @@ export function filterAuthorizationGrants<T extends AuthorizationGrantSearchItem
   ));
 }
 
+export function collectExcludedPermissionNames(
+  grants: Pick<AuthorizationGrantSearchItem, 'permissionName' | 'status'>[] | undefined,
+  operations: { type: string; permissionName?: string | null; permissionNames?: string[] }[],
+  editingGrant?: { permissionName: string } | null,
+) {
+  const names = new Set<string>();
+  for (const grant of grants || []) {
+    if (grant.status === 'ACTIVE' || grant.status === 'SUSPENDED_UPSTREAM') names.add(grant.permissionName);
+  }
+  for (const operation of operations) {
+    if (operation.type === 'APPLY_TEMPLATE') {
+      for (const name of operation.permissionNames || []) names.add(name);
+    } else if ((operation.type === 'GRANT_PERMISSION' || operation.type === 'ADJUST_PERMISSION') && operation.permissionName) {
+      names.add(operation.permissionName);
+    }
+  }
+  if (editingGrant) names.delete(editingGrant.permissionName);
+  return names;
+}
+
 export function filterPermissionOptions<T extends PermissionOption>(
   permissions: T[] | undefined,
   searchTerm = '',
+  excludedNames: ReadonlySet<string> = new Set(),
   limit = 50,
 ): T[] {
   const keyword = searchTerm.trim().toLocaleLowerCase('zh-CN');
   return (permissions || []).filter(permission => (
-    !keyword || `${permission.displayName} ${permission.name}`.toLocaleLowerCase('zh-CN').includes(keyword)
+    !excludedNames.has(permission.name) && (!keyword || `${permission.displayName} ${permission.name}`.toLocaleLowerCase('zh-CN').includes(keyword))
   )).slice(0, limit);
 }
 

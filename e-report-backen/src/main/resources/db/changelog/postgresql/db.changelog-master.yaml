@@ -91,3 +91,11 @@ databaseChangeLog:
       changes:
         - tagDatabase:
             tag: e-report-6.12.3
+  - include:
+      file: db/changelog/changes/2026-12-29-081-scoped-positions.sql
+  - changeSet:
+      id: 2026-12-29-081-tag-6.13.0
+      author: e-report
+      changes:
+        - tagDatabase:
+            tag: e-report-6.13.0

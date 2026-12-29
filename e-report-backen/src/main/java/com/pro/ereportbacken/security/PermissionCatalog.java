@@ -240,11 +240,15 @@ public final class PermissionCatalog {
     }
 
     public static Set<String> verificationApprovePermissions() {
-        return permissions(WorkOrderEntry::verificationApprovePermission);
+        return WORK_ORDER_ENTRIES.stream()
+                .flatMap(entry -> java.util.stream.Stream.of(entry.verificationApprovePermission(), entry.reporterApprovePermission()))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     public static Set<String> verificationRejectPermissions() {
-        return permissions(WorkOrderEntry::verificationRejectPermission);
+        return WORK_ORDER_ENTRIES.stream()
+                .flatMap(entry -> java.util.stream.Stream.of(entry.verificationRejectPermission(), entry.reporterRejectPermission()))
+                .collect(Collectors.toUnmodifiableSet());
     }
 
     public static Set<String> cancelPermissions() {
@@ -327,6 +331,8 @@ public final class PermissionCatalog {
             entries.add(entry(workOrder.responseSubmitPermission(), typeName + "提交回单", "提交本人当前负责的" + typeName + "处理回单", AccessMode.W, PermissionRiskLevel.HIGH, true));
             entries.add(entry(workOrder.assignmentCreatePermission(), typeName + "派单", "将未分配的" + typeName + "派给合格处理人员", AccessMode.W, PermissionRiskLevel.HIGH, true));
             entries.add(entry(workOrder.assignmentReassignPermission(), typeName + "调单", "调整" + typeName + "的目标处理人员", AccessMode.W, PermissionRiskLevel.CRITICAL, true));
+            entries.add(entry(workOrder.reporterApprovePermission(), typeName + "本人提单验收通过", "仅验收本人发起的工单", AccessMode.W, PermissionRiskLevel.CRITICAL, true));
+            entries.add(entry(workOrder.reporterRejectPermission(), typeName + "本人提单验收驳回", "仅驳回本人发起的工单回单", AccessMode.W, PermissionRiskLevel.HIGH, true));
             entries.add(entry(workOrder.verificationApprovePermission(), typeName + "验收通过", "验收通过" + typeName + "处理回单并闭环", AccessMode.W, PermissionRiskLevel.CRITICAL, true));
             entries.add(entry(workOrder.verificationRejectPermission(), typeName + "验收驳回", "驳回" + typeName + "处理回单并进入返工", AccessMode.W, PermissionRiskLevel.HIGH, true));
             entries.add(entry(workOrder.verificationSelfApprovePermission(), typeName + "本人回单验收通过", "允许验收本人提交的" + typeName + "回单", AccessMode.W, PermissionRiskLevel.CRITICAL, true));
@@ -523,6 +529,14 @@ public final class PermissionCatalog {
             String transferRejectPermission,
             String transferCancelPermission
     ) {
+        public String reporterApprovePermission() {
+            return "work-order:" + slug + ":verification:reporter-approve";
+        }
+
+        public String reporterRejectPermission() {
+            return "work-order:" + slug + ":verification:reporter-reject";
+        }
+
         public Set<String> allPermissions() {
             return Set.of(
                     reportPermission, responseSubmitPermission, viewPermission, exportPermission, historyPermission, auditPermission,
@@ -532,13 +546,13 @@ public final class PermissionCatalog {
                     verificationSelfRejectPermission, cancelPermission,
                     holdPermission, resumePermission, withdrawPermission,
                     transferCreatePermission, transferAcceptPermission,
-                    transferRejectPermission, transferCancelPermission
+                    transferRejectPermission, transferCancelPermission, reporterApprovePermission(), reporterRejectPermission()
             );
         }
 
         public Set<String> frontlinePermissions() {
             return Set.of(reportPermission, viewPermission, historyPermission, attachmentReadPermission,
-                    verificationApprovePermission, verificationRejectPermission, withdrawPermission);
+                    reporterApprovePermission(), reporterRejectPermission(), withdrawPermission);
         }
 
         public Set<String> dispatcherPermissions() {

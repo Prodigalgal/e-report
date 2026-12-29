@@ -120,7 +120,7 @@ export default function AuthorizationProfilesScreen() {
   return (
     <>
       <Screen>
-        <PageHeader title="岗位权限模板" subtitle="模板只用于批量添加原子权限，应用后不与用户授权绑定" />
+        <PageHeader title="岗位权限模板" subtitle="模板可用于岗位任职或一次性追加权限。发布新版本不会自动变更已有任职和直接授权，请在用户详情预览并升级岗位。" />
         {canCreate && <AppButton title="新建模板草稿" onPress={() => setEditor({ mode: 'create', form: emptyForm() })} />}
         {!!message && <Card><Text style={{ color: colors.primary, fontWeight: '800' }}>{message}</Text></Card>}
         {(profilesQuery.data || []).length === 0 ? (

@@ -15,6 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.UUID;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 public class WorkOrderDepartmentParticipationService {
@@ -112,6 +114,28 @@ public class WorkOrderDepartmentParticipationService {
             throw new IllegalArgumentException("已停用或已合并的部门不能承接新工单。");
         }
         return department;
+    }
+
+    public boolean participates(WorkOrder order, Set<UUID> departmentIds) {
+        return !departmentIds.isEmpty() && participationRepository
+                .existsByTenantIdAndWorkOrderIdAndDepartmentIdInAndActiveTrue(
+                        order.getTenantId(), order.getId(), departmentIds);
+    }
+
+    /** Same organization and parent as the active department of the operator. */
+    public Set<UUID> collaboratingDepartments(User operator) {
+        if (operator.getDepartmentId() == null) return Set.of();
+        List<Department> departments = departmentRepository.findByTenantIdAndOrgUnitIdInOrderByPathAsc(
+                operator.getTenantId(), Set.of(operator.getOrgUnitId()));
+        Department own = departments.stream()
+                .filter(department -> department.getId().equals(operator.getDepartmentId()))
+                .filter(department -> department.getStatus() == com.pro.ereportbacken.model.pojo.DepartmentStatus.ACTIVE)
+                .findFirst().orElse(null);
+        if (own == null) return Set.of();
+        return departments.stream()
+                .filter(department -> department.getStatus() == com.pro.ereportbacken.model.pojo.DepartmentStatus.ACTIVE)
+                .filter(department -> java.util.Objects.equals(own.getParentId(), department.getParentId()))
+                .map(Department::getId).collect(Collectors.toUnmodifiableSet());
     }
 
     public boolean departmentContainsMember(UUID tenantId, UUID responsibleDepartmentId, User member) {

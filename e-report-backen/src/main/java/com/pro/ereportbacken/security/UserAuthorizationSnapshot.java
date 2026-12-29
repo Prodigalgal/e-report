@@ -68,8 +68,24 @@ public record UserAuthorizationSnapshot(
             String permissionName,
             boolean grantOption,
             LocalDateTime validFrom,
-            LocalDateTime expiresAt
+            LocalDateTime expiresAt,
+            DataScope scope,
+            Set<UUID> scopeIds
     ) {
+        public EffectivePermissionGrant(UUID id, String name, boolean grantOption,
+                                        LocalDateTime validFrom, LocalDateTime expiresAt) {
+            this(id, name, grantOption, validFrom, expiresAt, DataScope.LEGACY, Set.of());
+        }
+
+        public EffectivePermissionGrant {
+            java.util.Objects.requireNonNull(scope);
+            scopeIds = Set.copyOf(scopeIds);
+            if (scope != DataScope.LEGACY && grantOption) {
+                throw new IllegalArgumentException("任职来源不允许逐项转授");
+            }
+        }
+
+
         public boolean activeAt(LocalDateTime instant) {
             return (validFrom == null || !validFrom.isAfter(instant))
                     && (expiresAt == null || expiresAt.isAfter(instant));

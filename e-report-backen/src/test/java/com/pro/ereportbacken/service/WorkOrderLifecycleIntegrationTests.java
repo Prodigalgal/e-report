@@ -14,6 +14,13 @@ import com.pro.ereportbacken.model.dto.VersionedWorkOrderCommandDTO;
 import com.pro.ereportbacken.model.dto.WorkOrderResponseDTO;
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO;
 import com.pro.ereportbacken.model.pojo.AssignmentSlot;
+import com.pro.ereportbacken.model.pojo.Department;
+import com.pro.ereportbacken.repository.DepartmentRepository;
+import com.pro.ereportbacken.security.DataScope;
+import com.pro.ereportbacken.security.WorkOrderAccessPolicy;
+import com.pro.ereportbacken.security.WorkOrderAction;
+import com.pro.ereportbacken.security.UserAuthorizationSnapshot;
+import com.pro.ereportbacken.security.UserAuthorizationSnapshot.EffectivePermissionGrant;
 import com.pro.ereportbacken.model.pojo.FileTransferPurpose;
 import com.pro.ereportbacken.model.pojo.OrgUnit;
 import com.pro.ereportbacken.model.pojo.OrgUnitType;
@@ -813,6 +820,35 @@ class WorkOrderLifecycleIntegrationTests {
     }
 
     @Test
+    void reporterVerificationIsLimitedToTheReporterEvenForPeersInTheSameOrganization() {
+        UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
+        UUID orgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();
+        User reporter = createUser(tenantId, orgId, BuiltInAuthorizationProfileCatalog.ALL_REPORTERS);
+        User peer = createUser(tenantId, orgId, roleName(WorkOrderType.NETWORK_FAULT, WorkOrderDuty.REPORTER));
+        User worker = createUser(tenantId, orgId, workerProfileKey(WorkOrderType.NETWORK_FAULT));
+        authenticate(reporter);
+        WorkOrderResponseDTO created = workOrderService.createWorkOrder(createNetworkFaultRequest("提单人验收边界"));
+        authenticate(worker);
+        WorkOrderResponseDTO claimed = workOrderService.claimWorkOrder(created.getId(), versionCommand(created.getVersion()));
+        WorkOrderResponseDTO responded = workOrderService.respondToWorkOrder(
+                created.getId(), responseRequest(claimed.getVersion(), "处理完成"));
+        authenticate(peer);
+        assertThat(workOrderService.getWorkOrderById(created.getId()).getAllowedActions())
+                .doesNotContain("VERIFY_APPROVE", "VERIFY_REJECT");
+        for (VerificationDecision decision : List.of(VerificationDecision.APPROVED, VerificationDecision.REJECTED)) {
+            assertThatThrownBy(() -> workOrderService.verifyWorkOrder(created.getId(),
+                    verificationRequest(responded, decision, "非本人提单")))
+                    .isInstanceOf(AccessDeniedException.class);
+        }
+
+        authenticate(reporter);
+        assertThat(workOrderService.getWorkOrderById(created.getId()).getAllowedActions())
+                .contains("VERIFY_APPROVE", "VERIFY_REJECT");
+        workOrderService.verifyWorkOrder(created.getId(),
+                verificationRequest(responded, VerificationDecision.APPROVED, "本人提单验收"));
+    }
+
+    @Test
     void hidesAndRejectsOrdinarySelfVerificationForCombinedRoles() {
         UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
         UUID rootOrgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();
@@ -1114,6 +1150,143 @@ class WorkOrderLifecycleIntegrationTests {
 
         authenticate(tenantAdmin);
         assertThat(appConfigService.getConfigValue("test.tenant.isolation")).isEqualTo("tenant-b");
+    }
+
+    @Test
+    void scopedListDetailsExportAndDashboardKeepPermissionsPairedWithTheirOwnSources() {
+        UUID tenant = defaultTenantService.requireDefaultTenant().getId();
+        UUID org = createOrg(tenant, defaultTenantService.requireRootOrgUnit(tenant), "SCOPES").getId();
+        User operator = createUser(tenant, org, Set.of());
+        User peer = createUser(tenant, org, Set.of());
+        UUID department = department(tenant, org).getId();
+        WorkOrder reported = directWorkOrder(tenant, org, operator, "本人提单");
+        WorkOrder inDepartment = directWorkOrder(tenant, org, peer, "本部门提单");
+        inDepartment.setReportingDepartmentId(department);
+        WorkOrder outside = directWorkOrder(tenant, org, peer, "他人提单");
+        outside.setResponsibleDepartmentId(department);
+        List<WorkOrder> saved = workOrderRepository.saveAllAndFlush(List.of(reported, inDepartment, outside));
+        reported = saved.get(0);
+        inDepartment = saved.get(1);
+        UUID outsideId = saved.get(2).getId();
+
+        PermissionCatalog.WorkOrderEntry entry = PermissionCatalog.requireWorkOrderEntry(WorkOrderType.NETWORK_FAULT);
+        authenticateWithScopes(operator,
+                scoped(entry.viewPermission(), DataScope.REPORTER),
+                scoped(entry.viewPermission(), DataScope.REPORTING_DEPARTMENT, department),
+                scoped(entry.exportPermission(), DataScope.RESPONSIBLE_DEPARTMENT, department),
+                scoped(entry.historyPermission(), DataScope.REPORTER),
+                scoped(PermissionCatalog.DASHBOARD_STATISTICS_VIEW, DataScope.REPORTING_DEPARTMENT, department));
+
+        assertThat(workOrderService.searchVisibleWorkOrders(new WorkOrderFilterDTO(), PageRequest.of(0, 10))
+                .getContent()).extracting("id").containsExactlyInAnyOrder(reported.getId(), inDepartment.getId());
+        assertThat(workOrderService.getWorkOrderById(reported.getId()).getAllowedViews()).contains("HISTORY");
+        assertThat(workOrderService.getWorkOrderById(inDepartment.getId()).getAllowedViews()).doesNotContain("HISTORY");
+        assertThatThrownBy(() -> workOrderService.getWorkOrderById(outsideId))
+                .isInstanceOf(AccessDeniedException.class);
+        WorkOrderAccessPolicy policy = applicationContext.getBean(WorkOrderAccessPolicy.class);
+        WorkOrderFilterDTO export = policy.applyExportScope(new WorkOrderFilterDTO());
+        assertThat(workOrderQueryRepository.findIdsByCriteria(export, PageRequest.of(0, 10)).getContent())
+                .containsExactly(outsideId);
+        assertThat(workOrderService.getWorkOrderStatistics(null).total()).isEqualTo(1L);
+
+        authenticateWithScopes(operator,
+                scoped(entry.viewPermission(), DataScope.ORGANIZATION, org),
+                scoped(PermissionCatalog.DASHBOARD_STATISTICS_VIEW, DataScope.RESPONSIBLE_DEPARTMENT, department));
+        assertThat(workOrderService.getWorkOrderStatistics(null).total()).isEqualTo(1L);
+        authenticateWithScopes(operator,
+                scoped(entry.viewPermission(), DataScope.REPORTER),
+                scoped(PermissionCatalog.DASHBOARD_STATISTICS_VIEW, DataScope.RESPONSIBLE_DEPARTMENT, department));
+        assertThat(workOrderService.getWorkOrderStatistics(null).total()).isZero();
+    }
+
+    @Test
+    void diagnosisUsesInspectedUserAndDispatchCannotCombineTwoIndependentScopes() {
+        UUID tenant = defaultTenantService.requireDefaultTenant().getId();
+        UUID org = createOrg(tenant, defaultTenantService.requireRootOrgUnit(tenant), "TARGET").getId();
+        UUID source = department(tenant, org).getId();
+        UUID destination = department(tenant, org).getId();
+        User actor = createUser(tenant, org, Set.of());
+        User reporter = createUser(tenant, org, Set.of());
+        User assignee = createUser(tenant, org, Set.of());
+        assignee.setDepartmentId(destination);
+        PermissionCatalog.WorkOrderEntry entry = PermissionCatalog.requireWorkOrderEntry(WorkOrderType.NETWORK_FAULT);
+        WorkOrder order = directWorkOrder(tenant, org, reporter, "派单按来源校验");
+        order.setResponsibleDepartmentId(source);
+        order = workOrderRepository.saveAndFlush(order);
+        WorkOrderAccessPolicy policy = applicationContext.getBean(WorkOrderAccessPolicy.class);
+
+        authenticateWithScopes(actor, scoped(entry.assignmentCreatePermission(), DataScope.DEPARTMENT, source),
+                scoped(entry.assignmentCreatePermission(), DataScope.DEPARTMENT, destination));
+        assertThat(policy.canAssignTo(order, WorkOrderAction.CREATE_ASSIGNMENT, assignee, destination)).isFalse();
+        assertThat(policy.canAssignTo(order, WorkOrderAction.CREATE_ASSIGNMENT, assignee, source)).isFalse();
+        authenticateWithScopes(actor, scoped(entry.assignmentCreatePermission(), DataScope.SPECIFIED_DEPARTMENTS,
+                source, destination));
+        assertThat(policy.canAssignTo(order, WorkOrderAction.CREATE_ASSIGNMENT, assignee, destination)).isTrue();
+
+        UserAuthorizationSnapshot inspected = new UserAuthorizationSnapshot(reporter.getId(), tenant, org, 1L,
+                reporter.getUsername(), null, UserStatus.ACTIVE, List.of(
+                scoped(entry.reporterApprovePermission(), DataScope.REPORTER),
+                scoped(entry.viewPermission(), DataScope.REPORTER)));
+        assertThat(policy.diagnose(inspected, reporter, order, entry.reporterApprovePermission())).isTrue();
+        assertThat(policy.diagnose(inspected, reporter, order, entry.verificationApprovePermission())).isFalse();
+        assertThat(policy.diagnose(inspected, actor, order, entry.viewPermission())).isFalse();
+        assertThat(policy.currentMembershipId()).isEqualTo(actor.getId());
+    }
+
+    @Test
+    void scopedDepartmentParticipationAndCollaborationAreConsistentForListsAndDetails() {
+        UUID tenant = defaultTenantService.requireDefaultTenant().getId();
+        UUID org = createOrg(tenant, defaultTenantService.requireRootOrgUnit(tenant), "COLLAB").getId();
+        User operator = createUser(tenant, org, Set.of());
+        User peer = createUser(tenant, org, Set.of());
+        operator.setDepartmentId(department(tenant, org).getId());
+        peer.setDepartmentId(department(tenant, org).getId());
+        userRepository.saveAllAndFlush(List.of(operator, peer));
+        WorkOrder own = directWorkOrder(tenant, org, operator, "本部门参与");
+        WorkOrder other = directWorkOrder(tenant, org, peer, "同级部门参与");
+        own.setResponsibleDepartmentId(operator.getDepartmentId());
+        other.setResponsibleDepartmentId(peer.getDepartmentId());
+        List<WorkOrder> saved = workOrderRepository.saveAllAndFlush(List.of(own, other));
+        own = saved.get(0);
+        UUID otherId = saved.get(1).getId();
+        WorkOrderDepartmentParticipationService departments = applicationContext
+                .getBean(WorkOrderDepartmentParticipationService.class);
+        departments.recordSubmitted(own, operator);
+        departments.recordSubmitted(saved.get(1), peer);
+        PermissionCatalog.WorkOrderEntry entry = PermissionCatalog.requireWorkOrderEntry(WorkOrderType.NETWORK_FAULT);
+        authenticateWithScopes(operator, scoped(entry.viewPermission(), DataScope.DEPARTMENT, operator.getDepartmentId()));
+        assertThat(workOrderService.searchVisibleWorkOrders(new WorkOrderFilterDTO(), PageRequest.of(0, 10))
+                .getContent()).extracting("id").containsExactly(own.getId());
+        assertThat(workOrderService.getWorkOrderById(own.getId()).getId()).isEqualTo(own.getId());
+        assertThatThrownBy(() -> workOrderService.getWorkOrderById(otherId)).isInstanceOf(AccessDeniedException.class);
+
+        authenticateWithScopes(operator, scoped(entry.viewPermission(), DataScope.COLLABORATION, operator.getDepartmentId()));
+        assertThat(workOrderService.searchVisibleWorkOrders(new WorkOrderFilterDTO(), PageRequest.of(0, 10))
+                .getContent()).extracting("id").containsExactlyInAnyOrder(own.getId(), otherId);
+        assertThat(workOrderService.getWorkOrderById(otherId).getId()).isEqualTo(otherId);
+    }
+
+    private Department department(UUID tenant, UUID org) {
+        Department department = new Department();
+        department.setTenantId(tenant);
+        department.setOrgUnitId(org);
+        department.setCode(UUID.randomUUID().toString());
+        department.setName("测试-" + department.getCode());
+        department.setPath("/" + department.getCode() + "/");
+        return applicationContext.getBean(DepartmentRepository.class).saveAndFlush(department);
+    }
+
+    private EffectivePermissionGrant scoped(String permission, DataScope scope, UUID... ids) {
+        return new EffectivePermissionGrant(UUID.randomUUID(), permission, false, null, null, scope, Set.of(ids));
+    }
+
+    private void authenticateWithScopes(User user, EffectivePermissionGrant... grants) {
+        UserAuthorizationSnapshot snapshot = new UserAuthorizationSnapshot(user.getId(), user.getTenantId(),
+                user.getOrgUnitId(), 1L, user.getUsername(), null, UserStatus.ACTIVE, List.of(grants));
+        TenantUserDetails principal = new TenantUserDetails(user.getId(), user.getTenantId(), user.getOrgUnitId(),
+                1L, user.getUsername(), "", true, List.of(), snapshot);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
+                principal, null, principal.getAuthorities()));
     }
 
     @Test

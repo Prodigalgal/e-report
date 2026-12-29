@@ -7,8 +7,10 @@ import com.pro.ereportbacken.model.pojo.GrantIssuerType;
 import com.pro.ereportbacken.model.pojo.PermissionGrantStatus;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.UserStatus;
+import com.pro.ereportbacken.repository.AuthorizationProfileRepository;
 import com.pro.ereportbacken.repository.PermissionGrantRepository;
 import com.pro.ereportbacken.repository.UserRepository;
+import com.pro.ereportbacken.security.BuiltInAuthorizationProfileCatalog;
 import com.pro.ereportbacken.security.PermissionCatalog;
 import com.pro.ereportbacken.security.TenantUserDetails;
 import org.junit.jupiter.api.AfterEach;
@@ -25,6 +27,7 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest
 @ActiveProfiles("test")
@@ -42,6 +45,8 @@ class AuthorizationAdministrationIntegrationTests {
     private UserAuthorizationCache authorizationCache;
     @Autowired
     private DefaultTenantService defaultTenantService;
+    @Autowired
+    private AuthorizationProfileRepository profiles;
 
     @AfterEach
     void clearSecurityContext() {
@@ -112,6 +117,41 @@ class AuthorizationAdministrationIntegrationTests {
                 assertThat(grant.expiresAt()).isAfter(LocalDateTime.now().plusDays(29)));
         assertThat(grantRepository.findById(persisted.getId()).orElseThrow().getStatus())
                 .isEqualTo(PermissionGrantStatus.REPLACED);
+    }
+
+    @Test
+    void applyingAnOverlappingTemplateCannotSilentlyIgnoreRequestedDelegation() {
+        UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
+        UUID rootOrgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();
+        User operator = user(tenantId, rootOrgId, "template-op-");
+        User target = user(tenantId, rootOrgId, "template-user-");
+        for (String permission : List.of(PermissionCatalog.USER_AUTHORIZATION_VIEW,
+                PermissionCatalog.USER_AUTHORIZATION_GRANT, PermissionCatalog.AUTHORIZATION_TEMPLATE_APPLY,
+                PermissionCatalog.USER_AUTHORIZATION_GRANT_OPTION_ISSUE, PermissionCatalog.USER_MANAGE_VIEW,
+                PermissionCatalog.USER_MANAGE_UPDATE_DETAILS, PermissionCatalog.USER_MANAGE_CONTACT_UPDATE,
+                PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE)) {
+            rootGrant(operator, permission, true);
+        }
+        rootGrant(target, PermissionCatalog.USER_MANAGE_VIEW, false);
+        authenticate(operator);
+        UUID template = profiles.findByTenantIdAndSystemKey(
+                tenantId, BuiltInAuthorizationProfileCatalog.USER_DETAILS_EDITOR).orElseThrow().getId();
+        var request = new AuthorizationPlanRequestDTO(target.getAuthorizationVersion(), List.of(
+                new AuthorizationOperationRequestDTO(AuthorizationOperationType.APPLY_TEMPLATE,
+                        null, null, template, null, null, null, true, "检查模板转授冲突")));
+        assertThatThrownBy(() -> authorizationService.createPlan(target.getId(), request))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("追加模板不会修改已有权限");
+        assertThat(authorizationService.view(target.getId()).grants())
+                .singleElement().satisfies(grant -> assertThat(grant.grantOption()).isFalse());
+
+        var preview = authorizationService.previewPlan(target.getId(),
+                new AuthorizationPlanRequestDTO(target.getAuthorizationVersion(), List.of(
+                        new AuthorizationOperationRequestDTO(AuthorizationOperationType.APPLY_TEMPLATE,
+                                null, null, template, null, null, null, false, "只补齐缺失权限"))));
+        assertThat(preview.operations()).hasSize(3);
+        assertThat(preview.operations()).allSatisfy(operation ->
+                assertThat(operation.permissionChanges().getFirst().after().permissionName())
+                        .isNotEqualTo(PermissionCatalog.USER_MANAGE_VIEW));
     }
 
     private void rootGrant(User user, String permissionCode, boolean grantOption) {

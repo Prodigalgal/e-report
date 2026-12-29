@@ -256,7 +256,7 @@ public class WorkOrderService {
         }
 
         var selectedCounty = dashboardScopeService.resolveSelectedCounty(countyOrgUnitId);
-        WorkOrderFilterDTO scopedFilter = workOrderAccessPolicy.applySearchScope(new WorkOrderFilterDTO());
+        WorkOrderFilterDTO scopedFilter = workOrderAccessPolicy.applyDashboardScope();
         selectedCounty.ifPresent(scope -> scopedFilter.setReportingOrgUnitIds(scope.descendantIds()));
         if (selectedCounty.isEmpty() && !dashboardScopeService.hasTenantWideStatisticsAccess()) {
             dashboardScopeService.currentCountyScope(workOrderAccessPolicy.currentUserOrThrow().getOrgUnitId())
@@ -266,6 +266,11 @@ public class WorkOrderService {
                 ? dashboardScopeService.availableCountyScopes()
                 : List.of();
 
+        // Two time-limited positions may cover the same type but different resources.
+        // Skip shared statistics when the effective set can shrink without a version change.
+        if (scopedFilter.getDashboardScopes() != null || !scopedFilter.getWorkOrderScopes().isEmpty()) {
+            return buildWorkOrderStatistics(allowedTypes, scopedFilter, comparisonScopes);
+        }
         String cacheKey = statisticsCacheKey(allowedTypes, countyOrgUnitId);
         WorkOrderStatisticsDTO cachedStatistics = getCachedStatistics(cacheKey);
         if (cachedStatistics != null) {

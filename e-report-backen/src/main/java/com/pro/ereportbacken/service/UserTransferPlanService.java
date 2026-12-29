@@ -12,10 +12,12 @@ import com.pro.ereportbacken.model.dto.UserTransferAuthorizationDiffDTO;
 import com.pro.ereportbacken.model.dto.UserTransferFieldChangeDTO;
 import com.pro.ereportbacken.model.dto.UserTransferPreviewSummaryDTO;
 import com.pro.ereportbacken.model.pojo.AuthorizationOperationType;
+import com.pro.ereportbacken.model.pojo.PermissionGrantStatus;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.UserOrganizationMoveStrategy;
 import com.pro.ereportbacken.model.pojo.UserStatus;
 import com.pro.ereportbacken.repository.UserRepository;
+import com.pro.ereportbacken.security.AccountScopePolicy;
 import com.pro.ereportbacken.security.OrganizationScopeAuthorizationService;
 import com.pro.ereportbacken.security.PermissionCatalog;
 import com.pro.ereportbacken.security.SecurityHashingService;
@@ -126,8 +128,18 @@ public class UserTransferPlanService {
         authorizationRows.stream().map(row -> row.phone).filter(Objects::nonNull).forEach(phones::add);
         Map<String, User> globalUsersByPhone = userRepository.findByPhoneIn(phones).stream()
                 .collect(Collectors.toMap(User::getPhone, Function.identity()));
+        // 在构造字段差异和授权预览前过滤，避免通过导入预览回显其他部门的姓名、邮箱等资料。
+        var accessible = scopeAuthorizationService.accessFor(PermissionCatalog.USER_MANAGE_VIEW);
+        var preview = scopeAuthorizationService.accessFor(PermissionCatalog.USER_IMPORT_PREVIEW);
+        var principal = (TenantUserDetails) SecurityContextHolder.getContext().getAuthentication().getPrincipal();
         Map<String, User> tenantUsersByPhone = globalUsersByPhone.values().stream()
                 .filter(user -> user.getTenantId().equals(tenantId))
+                .filter(user -> accessible.orgUnitIds().contains(user.getOrgUnitId())
+                        && preview.orgUnitIds().contains(user.getOrgUnitId()))
+                .filter(user -> AccountScopePolicy.covers(principal.authorizationSnapshot(),
+                        PermissionCatalog.USER_MANAGE_VIEW, user))
+                .filter(user -> AccountScopePolicy.covers(principal.authorizationSnapshot(),
+                        PermissionCatalog.USER_IMPORT_PREVIEW, user))
                 .collect(Collectors.toMap(User::getPhone, Function.identity()));
 
         Map<String, UserMutation> userMutations = normalizeUsers(
@@ -253,7 +265,7 @@ public class UserTransferPlanService {
             User existing = tenantUsers.get(row.phone);
             User global = globalUsers.get(row.phone);
             if (global != null && existing == null) {
-                row.errors.add("手机号已被其他租户账号使用。" );
+                row.errors.add("该手机号不可用于当前管理范围内的导入操作。");
                 continue;
             }
             switch (row.action) {
@@ -297,8 +309,14 @@ public class UserTransferPlanService {
         row.email = row.emailSpecified ? normalizeEmail(row.raw.email(), row.errors) : null;
         requireEmailAvailable(row.email, null, row.errors);
         row.status = parseStatus(row.raw.status(), UserStatus.ACTIVE, row.errors);
-        if (row.organization != null) requireOrganizationPermission(
-                row.errors, PermissionCatalog.USER_MANAGE_CREATE, row.organization.id(), "无权在目标组织创建用户。" );
+        if (row.organization != null) {
+            User proposed = new User();
+            proposed.setTenantId(tenantContext.requireTenantId());
+            proposed.setOrgUnitId(row.organization.id());
+            proposed.setDepartmentId(row.department == null ? null : row.department.id());
+            requireAccountPermission(row.errors, PermissionCatalog.USER_MANAGE_CREATE, proposed, "无权在目标组织或部门创建用户。");
+            requireAccountPermission(row.errors, PermissionCatalog.USER_IMPORT_PREVIEW, proposed, "目标组织或部门超出导入范围。");
+        }
         if (row.errors.isEmpty()) {
             try {
                 passwordPolicy.requireValid(row.raw.initialPassword(), new PasswordPolicy.PasswordContext(
@@ -344,13 +362,13 @@ public class UserTransferPlanService {
         requireEmailAvailable(row.email, existing.getId(), row.errors);
         row.status = StringUtils.hasText(row.raw.status())
                 ? parseStatus(row.raw.status(), existing.getStatus(), row.errors) : null;
-        if (row.name != null) requireOrganizationPermission(
-                row.errors, PermissionCatalog.USER_MANAGE_UPDATE_DETAILS, existing.getOrgUnitId(), "无权修改该用户资料。" );
-        if (row.emailSpecified) requireOrganizationPermission(
-                row.errors, PermissionCatalog.USER_MANAGE_CONTACT_UPDATE, existing.getOrgUnitId(), "无权修改该用户联系方式。" );
-        if (row.status != null && row.status != existing.getStatus()) requireOrganizationPermission(
+        if (row.name != null) requireAccountPermission(
+                row.errors, PermissionCatalog.USER_MANAGE_UPDATE_DETAILS, existing, "无权修改该用户资料。" );
+        if (row.emailSpecified) requireAccountPermission(
+                row.errors, PermissionCatalog.USER_MANAGE_CONTACT_UPDATE, existing, "无权修改该用户联系方式。" );
+        if (row.status != null && row.status != existing.getStatus()) requireAccountPermission(
                 row.errors, UserStatusPermissionPolicy.permissionForTransition(existing.getStatus(), row.status),
-                existing.getOrgUnitId(), "无权执行目标账号状态变更。" );
+                existing, "无权执行目标账号状态变更。" );
         if (row.name != null) {
             addFieldChange(row.fieldChanges, "姓名", existing.getName(), row.name);
         }
@@ -380,10 +398,10 @@ public class UserTransferPlanService {
         requireBlank(row.raw.initialPassword(), "ORG_MOVE 不能修改密码。", row.errors);
         requireBlank(row.raw.email(), "ORG_MOVE 不能修改邮箱。", row.errors);
         requireBlank(row.raw.status(), "ORG_MOVE 不能修改状态。", row.errors);
-        requireOrganizationPermission(row.errors, PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE,
-                existing.getOrgUnitId(), "无权从用户当前组织移出。" );
-        if (row.organization != null) requireOrganizationPermission(row.errors,
-                PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, row.organization.id(), "无权将用户移动到目标组织。" );
+        requireAccountPermission(row.errors, PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE,
+                existing, "无权从用户当前组织移出。" );
+        if (row.organization != null) requireMoveDestination(row, existing,
+                PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, row.organization.id(), null);
         String currentOrganizationName = organizations.values().stream()
                 .filter(organization -> Objects.equals(organization.id(), existing.getOrgUnitId()))
                 .map(OrgUnitDTO::name)
@@ -417,8 +435,10 @@ public class UserTransferPlanService {
         if (StringUtils.hasText(rawDepartmentCode) && !CLEAR_VALUE.equalsIgnoreCase(rawDepartmentCode)) {
             row.department = department(rawDepartmentCode, existing.getOrgUnitId(), departments, true, row.errors);
         }
-        requireOrganizationPermission(row.errors, PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE,
-                existing.getOrgUnitId(), "无权调整该用户所属部门。");
+        requireAccountPermission(row.errors, PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE,
+                existing, "无权调整该用户所属部门。");
+        requireMoveDestination(row, existing, PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE,
+                existing.getOrgUnitId(), row.department == null ? null : row.department.id());
         String currentDepartmentName = departmentName(existing.getDepartmentId(), departments);
         String targetDepartmentName = row.department == null ? "组织直属" : row.department.name();
         addFieldChange(row.fieldChanges, "所属部门", currentDepartmentName, targetDepartmentName);
@@ -451,7 +471,7 @@ public class UserTransferPlanService {
             }
             try {
                 row.normalize(existing, organizations, profiles, permissions, referenceTime);
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException | AccessDeniedException exception) {
                 row.errors.add(exception.getMessage());
             }
         }
@@ -508,7 +528,8 @@ public class UserTransferPlanService {
                 AuthorizationPlanResponseDTO preview;
                 if (existing == null) {
                     UserMutation mutation = mutations.get(entry.getKey());
-                    preview = authorizationService.previewNewUserImportPlan(mutation.orgUnitId(), operations);
+                    preview = authorizationService.previewNewUserImportPlan(
+                            mutation.orgUnitId(), mutation.departmentId(), operations);
                 } else {
                     preview = authorizationService.previewImportPlan(existing.getId(),
                             new com.pro.ereportbacken.model.dto.AuthorizationPlanRequestDTO(
@@ -698,11 +719,20 @@ public class UserTransferPlanService {
         }
     }
 
-    private void requireOrganizationPermission(List<String> errors, String permission, UUID orgUnitId, String message) {
+    private void requireAccountPermission(List<String> errors, String permission, User target, String message) {
         try {
-            scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(permission, orgUnitId);
+            userService.requireAccountAccess(permission, target);
         } catch (AccessDeniedException exception) {
             if (!errors.contains(message)) errors.add(message);
+        }
+    }
+
+    private void requireMoveDestination(UserRow row, User user, String permission, UUID organizationId, UUID departmentId) {
+        try {
+            userService.requireAccountAccess(permission, user, organizationId, departmentId);
+            userService.requireAccountAccess(PermissionCatalog.USER_IMPORT_PREVIEW, user, organizationId, departmentId);
+        } catch (AccessDeniedException exception) {
+            row.errors.add("无权将用户移动到目标组织或部门。");
         }
     }
 
@@ -946,17 +976,20 @@ public class UserTransferPlanService {
             if (profile.currentVersion() == null || profile.currentVersion().rules().isEmpty()) {
                 throw new IllegalArgumentException("岗位模板没有可追加的原子权限。" );
             }
-            Set<String> activePermissionNames = existing == null
-                    ? Set.of()
-                    : authorizationService.view(existing.getId()).grants().stream()
-                    .filter(grant -> grant.status()
-                            == com.pro.ereportbacken.model.pojo.PermissionGrantStatus.ACTIVE)
-                    .map(com.pro.ereportbacken.model.dto.PermissionGrantViewDTO::permissionName)
-                    .collect(Collectors.toSet());
-            expandedOperationCount = (int) profile.currentVersion().rules().stream()
+            boolean grantOption = parseGrantOption(raw.grantOption(), false);
+            Set<String> pending = profile.currentVersion().rules().stream()
                     .map(AuthorizationProfileDTO.Rule::permissionName)
-                    .filter(permissionName -> !activePermissionNames.contains(permissionName))
-                    .count();
+                    .collect(Collectors.toCollection(LinkedHashSet::new));
+            if (existing != null) {
+                for (var grant : authorizationService.view(existing.getId()).grants()) {
+                    if (grant.status() == PermissionGrantStatus.ACTIVE
+                            && pending.remove(grant.permissionName())) {
+                        AuthorizationAdministrationService.requireCompatibleTemplateOption(
+                                grant.permissionDisplayName(), grant.grantOption(), grantOption);
+                    }
+                }
+            }
+            expandedOperationCount = pending.size();
             String reason = required(raw.reason(), "岗位模板追加必须填写原因。", errors);
             if (expandedOperationCount == 0) {
                 operation = null;
@@ -966,7 +999,7 @@ public class UserTransferPlanService {
             operation = new AuthorizationOperationRequestDTO(
                     AuthorizationOperationType.APPLY_TEMPLATE, null, null, profile.id(), null,
                     parseDateTime(raw.validFrom(), null), parseExpiry(raw.expiresAt()),
-                    parseGrantOption(raw.grantOption(), false), reason);
+                    grantOption, reason);
             authorizationSummary = "追加岗位模板权限：" + profile.displayName();
         }
 

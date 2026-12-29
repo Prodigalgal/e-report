@@ -1,6 +1,7 @@
 package com.pro.ereportbacken.security;
 
 import com.pro.ereportbacken.model.pojo.User;
+import com.pro.ereportbacken.model.pojo.UserStatus;
 import com.pro.ereportbacken.model.pojo.UserSystemKey;
 import com.pro.ereportbacken.service.OrganizationHierarchyService;
 import org.springframework.security.access.AccessDeniedException;
@@ -60,6 +61,43 @@ public class AdministrativeControlService {
         if (!decision.allowed()) {
             throw new AccessDeniedException(decision.message() + "（" + decision.reasonCode() + "）");
         }
+    }
+
+    /** 界面展示同时检查对象边界和动作范围。组合动作在写入时还会按具体变更逐项校验。 */
+    public AdministrativeControlDecision capability(User target, AdministrativeControlAction action) {
+        var boundary = decide(target, action);
+        TenantUserDetails principal = currentPrincipal();
+        if (!boundary.allowed() || principal == null) return boundary;
+        UserAuthorizationSnapshot snapshot = principal.authorizationSnapshot();
+        Set<String> permissions = switch (action) {
+            case VIEW_PROFILE -> Set.of(PermissionCatalog.USER_MANAGE_VIEW);
+            case UPDATE_DETAILS -> Set.of(PermissionCatalog.USER_MANAGE_UPDATE_DETAILS);
+            case UPDATE_IDENTITY -> Set.of(PermissionCatalog.USER_MANAGE_CONTACT_UPDATE);
+            case MOVE_ORGANIZATION -> Set.of(PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE);
+            case MOVE_DEPARTMENT -> Set.of(PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE);
+            case UPDATE_STATUS -> switch (target.getStatus()) {
+                case LOCKED -> Set.of(PermissionCatalog.USER_MANAGE_STATUS_UNLOCK);
+                case ACTIVE -> Set.of(PermissionCatalog.USER_MANAGE_STATUS_LOCK,
+                        PermissionCatalog.USER_MANAGE_STATUS_DEACTIVATE);
+                case INACTIVE, DISABLED -> Set.of(PermissionCatalog.USER_MANAGE_STATUS_LOCK,
+                        PermissionCatalog.USER_MANAGE_STATUS_ACTIVATE);
+                case DELETED -> Set.of();
+            };
+            case RESET_PASSWORD -> Set.of(PermissionCatalog.USER_MANAGE_RESET_PASSWORD);
+            case DELETE_OR_RESTORE -> Set.of(target.getStatus() == UserStatus.DELETED
+                    ? PermissionCatalog.USER_MANAGE_RESTORE : PermissionCatalog.USER_MANAGE_DELETE);
+            case REVOKE_SESSION -> Set.of(PermissionCatalog.USER_MANAGE_SESSION_REVOKE);
+            case VIEW_AUTHORIZATION -> Set.of(PermissionCatalog.USER_AUTHORIZATION_VIEW);
+            case MANAGE_ACCESS -> Set.of(PermissionCatalog.USER_AUTHORIZATION_GRANT,
+                    PermissionCatalog.USER_AUTHORIZATION_ADJUST, PermissionCatalog.USER_AUTHORIZATION_REVOKE,
+                    PermissionCatalog.USER_AUTHORIZATION_REATTACH);
+        };
+        if (permissions.stream().anyMatch(permission -> AccountScopePolicy.covers(snapshot, permission, target))) {
+            return boundary;
+        }
+        return action == AdministrativeControlAction.UPDATE_IDENTITY
+                ? deny("MISSING_CONTACT_PERMISSION", "缺少联系方式修改权限或目标账号超出管理范围。")
+                : deny("ACCOUNT_SCOPE_DENIED", "缺少对应操作权限或目标账号超出管理范围。");
     }
 
     private TenantUserDetails currentPrincipal() {

@@ -38,18 +38,30 @@ public class UserAuthorizationCache {
     private final CacheManager cacheManager;
     private final CacheInvalidationService cacheInvalidationService;
 
-    public UserAuthorizationCache(UserRepository userRepository,
-                                  TenantRepository tenantRepository,
-                                  PermissionRepository permissionRepository,
-                                  PermissionGrantChainService grantChainService,
-                                  CacheManager cacheManager,
-                                  CacheInvalidationService cacheInvalidationService) {
+    private final PositionResolver positions;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public UserAuthorizationCache(UserRepository userRepository, TenantRepository tenantRepository,
+                                  PermissionRepository permissionRepository, PermissionGrantChainService grantChainService,
+                                  CacheManager cacheManager, CacheInvalidationService cacheInvalidationService,
+                                  PositionResolver positions) {
         this.userRepository = userRepository;
         this.tenantRepository = tenantRepository;
         this.permissionRepository = permissionRepository;
         this.grantChainService = grantChainService;
         this.cacheManager = cacheManager;
         this.cacheInvalidationService = cacheInvalidationService;
+        this.positions = positions;
+    }
+
+    UserAuthorizationCache(UserRepository userRepository,
+                                  TenantRepository tenantRepository,
+                                  PermissionRepository permissionRepository,
+                                  PermissionGrantChainService grantChainService,
+                                  CacheManager cacheManager,
+                                  CacheInvalidationService cacheInvalidationService) {
+        this(userRepository, tenantRepository, permissionRepository, grantChainService,
+                cacheManager, cacheInvalidationService, null);
     }
 
     @Transactional(readOnly = true)
@@ -68,18 +80,23 @@ public class UserAuthorizationCache {
         if (snapshot == null) {
             User user = userRepository.findByTenantIdAndId(tenantId, membershipId)
                     .orElseThrow(() -> new UsernameNotFoundException("当前登录账号不存在。"));
-            snapshot = snapshot(user);
+            snapshot = baseSnapshot(user);
         }
         if (!snapshot.tenantId().equals(tenantId)
                 || !snapshot.membershipId().equals(membershipId)) {
             throw new UsernameNotFoundException("登录凭据与当前账号不匹配。" );
         }
         requireActive(snapshot);
-        return snapshot;
+        return positions == null ? snapshot : positions.enrich(snapshot);
     }
 
     @Transactional(readOnly = true)
     public UserAuthorizationSnapshot snapshot(User user) {
+        var base = baseSnapshot(user);
+        return positions == null ? base : positions.enrich(base);
+    }
+
+    private UserAuthorizationSnapshot baseSnapshot(User user) {
         requireActiveTenant(user.getTenantId());
         UUID tenantId = user.getTenantId();
         LocalDateTime now = UtcTime.now();

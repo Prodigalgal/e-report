@@ -4,6 +4,7 @@ import com.pro.ereportbacken.model.dto.EmailNotificationPreferencesDTO;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.UserStatus;
 import com.pro.ereportbacken.repository.UserRepository;
+import com.pro.ereportbacken.security.AccountScopePolicy;
 import com.pro.ereportbacken.security.AdministrativeControlAction;
 import com.pro.ereportbacken.security.AdministrativeControlService;
 import com.pro.ereportbacken.security.OrganizationScopeAuthorizationService;
@@ -43,6 +44,7 @@ public class AdminEmailNotificationPreferencesService {
         User target = users.findByTenantIdAndId(operator.tenantId(), userId)
                 .orElseThrow(() -> new EntityNotFoundException("目标账号不存在。"));
         scopeAuthorization.requireOrganizationAccess(PermissionCatalog.USER_MANAGE_VIEW, target.getOrgUnitId());
+        AccountScopePolicy.requireIfAuthenticated(PermissionCatalog.USER_MANAGE_VIEW, target);
         return preferences.get(target.getTenantId(), target.getId());
     }
 
@@ -54,6 +56,8 @@ public class AdminEmailNotificationPreferencesService {
                 .orElseThrow(() -> new EntityNotFoundException("目标账号不存在。"));
         scopeAuthorization.requireOrganizationAccess(PermissionCatalog.USER_MANAGE_VIEW, target.getOrgUnitId());
         scopeAuthorization.requireOrganizationAccess(PermissionCatalog.USER_MANAGE_CONTACT_UPDATE, target.getOrgUnitId());
+        AccountScopePolicy.requireIfAuthenticated(PermissionCatalog.USER_MANAGE_VIEW, target);
+        AccountScopePolicy.requireIfAuthenticated(PermissionCatalog.USER_MANAGE_CONTACT_UPDATE, target);
         administrativeControl.require(target, AdministrativeControlAction.UPDATE_IDENTITY);
         if (target.getStatus() == UserStatus.DELETED) {
             throw new IllegalArgumentException("已删除账号不能修改邮件通知偏好。请先恢复账号。");

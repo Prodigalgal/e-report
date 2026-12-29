@@ -162,7 +162,7 @@ export default function AdminAuthorizationProfilePage() {
         <Container maxWidth={false} disableGutters>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5} sx={{ alignItems: { sm: 'center' }, mb: 2 }}>
                 <Box sx={{ flex: 1 }}>
-                    <PageHeading title="岗位权限模板" description="模板只是批量添加原子权限的快捷清单；应用后与用户授权完全解耦。" />
+                    <PageHeading title="岗位权限模板" description="模板可用于岗位任职或一次性追加权限。发布新版本不会自动变更已有任职和直接授权，请在用户详情预览并升级岗位。" />
                 </Box>
                 {canCreate ? <Button startIcon={<AddIcon />} variant="contained" onClick={() => setEditor({ mode: 'create', form: emptyForm() })}>新建模板</Button> : null}
             </Stack>

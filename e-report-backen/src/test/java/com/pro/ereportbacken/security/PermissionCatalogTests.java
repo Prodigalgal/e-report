@@ -18,7 +18,10 @@ class PermissionCatalogTests {
                 .containsExactlyInAnyOrder(WorkOrderType.values());
 
         for (PermissionCatalog.WorkOrderEntry entry : PermissionCatalog.workOrderEntries()) {
-            assertThat(entry.allPermissions()).hasSize(24);
+            assertThat(entry.allPermissions()).hasSize(26).contains(entry.reporterApprovePermission(), entry.reporterRejectPermission());
+            assertThat(entry.frontlinePermissions())
+                    .contains(entry.reporterApprovePermission(), entry.reporterRejectPermission())
+                    .doesNotContain(entry.verificationApprovePermission(), entry.verificationRejectPermission());
             assertThat(entry.verificationApprovePermission())
                     .isNotEqualTo(entry.verificationRejectPermission());
             assertThat(entry.assignmentAcceptPermission())
@@ -43,8 +46,8 @@ class PermissionCatalogTests {
         assertThat(PermissionCatalog.assignmentRejectPermissions()).hasSize(3);
         assertThat(PermissionCatalog.assignmentCreatePermissions()).hasSize(3);
         assertThat(PermissionCatalog.assignmentReassignPermissions()).hasSize(3);
-        assertThat(PermissionCatalog.verificationApprovePermissions()).hasSize(3);
-        assertThat(PermissionCatalog.verificationRejectPermissions()).hasSize(3);
+        assertThat(PermissionCatalog.verificationApprovePermissions()).hasSize(6);
+        assertThat(PermissionCatalog.verificationRejectPermissions()).hasSize(6);
         assertThat(PermissionCatalog.holdPermissions()).hasSize(3);
         assertThat(PermissionCatalog.resumePermissions()).hasSize(3);
     }

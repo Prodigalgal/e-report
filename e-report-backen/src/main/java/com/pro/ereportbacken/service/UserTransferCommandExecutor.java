@@ -9,6 +9,7 @@ import com.pro.ereportbacken.model.dto.UserUpdateRequestDTO;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.UserOrganizationMoveStrategy;
 import com.pro.ereportbacken.repository.UserRepository;
+import com.pro.ereportbacken.security.PermissionCatalog;
 import com.pro.ereportbacken.security.SecurityHashingService;
 import com.pro.ereportbacken.security.TenantContext;
 import org.springframework.stereotype.Service;
@@ -47,9 +48,11 @@ public class UserTransferCommandExecutor {
         User user = plan.existingUserId() == null
                 ? create(plan.userMutation())
                 : requireCurrentUser(plan);
+        userService.requireAccountAccess(PermissionCatalog.USER_IMPORT_EXECUTE, user);
         UserTransferPlanService.UserMutation mutation = plan.userMutation();
         if (mutation != null && mutation.action() != UserTransferPlanService.UserAction.CREATE) {
             user = update(user, mutation);
+            userService.requireAccountAccess(PermissionCatalog.USER_IMPORT_EXECUTE, user);
         }
         if (!plan.authorizationOperations().isEmpty()) {
             AuthorizationPlanRequestDTO request = new AuthorizationPlanRequestDTO(
@@ -79,9 +82,10 @@ public class UserTransferCommandExecutor {
     }
 
     private User requireCurrentUser(UserTransferPlanService.UserExecutionPlan plan) {
-        User user = userRepository.findByTenantIdAndId(tenantContext.requireTenantId(), plan.existingUserId())
+        User user = userRepository.findByTenantIdAndIdForAuthorizationUpdate(tenantContext.requireTenantId(), plan.existingUserId())
                 .filter(candidate -> candidate.getPhone().equals(plan.phone()))
                 .orElseThrow(() -> new IllegalStateException("用户在执行前已被删除或唯一标识发生变化。" ));
+        userService.requireAccountAccess(PermissionCatalog.USER_MANAGE_VIEW, user);
         if (!Objects.equals(user.getAuthorizationVersion(), plan.beforeAuthorizationVersion())) {
             throw new IllegalStateException("用户授权版本在执行前发生变化，请重新预览。" );
         }

@@ -9,12 +9,28 @@ export function filterAuthorizationGrants(grants, searchTerm = '') {
     ));
 }
 
-export function filterPermissionOptions(permissions, searchTerm = '', limit = 50) {
+export function collectExcludedPermissionNames(grants, operations, editingGrant) {
+    const names = new Set();
+    for (const grant of grants || []) {
+        if (grant.status === 'ACTIVE' || grant.status === 'SUSPENDED_UPSTREAM') names.add(grant.permissionName);
+    }
+    for (const operation of operations) {
+        if (operation.type === 'APPLY_TEMPLATE') {
+            for (const name of operation.clientPermissionNames || []) names.add(name);
+        } else if ((operation.type === 'GRANT_PERMISSION' || operation.type === 'ADJUST_PERMISSION') && operation.permissionName) {
+            names.add(operation.permissionName);
+        }
+    }
+    if (editingGrant) names.delete(editingGrant.permissionName);
+    return names;
+}
+
+export function filterPermissionOptions(permissions, searchTerm = '', excludedNames = new Set(), limit = 50) {
     const keyword = searchTerm.trim().toLocaleLowerCase('zh-CN');
     return (permissions || []).filter(permission => (
-        !keyword || `${permission.displayName} ${permission.name}`
+        !excludedNames.has(permission.name) && (!keyword || `${permission.displayName} ${permission.name}`
             .toLocaleLowerCase('zh-CN')
-            .includes(keyword)
+            .includes(keyword))
     )).slice(0, limit);
 }
 

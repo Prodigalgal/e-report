@@ -1,7 +1,7 @@
 {
   "name": "e-report",
   "private": true,
-  "version": "6.12.10",
+  "version": "6.13.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,7 @@
     "@emotion/styled": "^11.14.1",
     "@mui/icons-material": "^9.5.0",
     "@mui/material": "^9.2.0",
-    "axios": "^1.20.0",
+    "axios": "^1.22.0",
     "follow-redirects": "^1.16.3",
     "js-sha256": "^1.0.0",
     "react": "^19.3.1",

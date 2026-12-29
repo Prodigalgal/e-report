@@ -72,6 +72,8 @@ type WorkOrderCatalogEntry = {
     assignmentCreate: string;
     assignmentReassign: string;
     verificationApprove: string;
+    reporterApprove: string;
+    reporterReject: string;
     verificationReject: string;
     verificationSelfApprove: string;
     verificationSelfReject: string;
@@ -102,6 +104,8 @@ export const WORK_ORDER_ASSIGN_PERMISSIONS = WORK_ORDER_TYPES.map((item) => item
 export const WORK_ORDER_REASSIGN_PERMISSIONS = WORK_ORDER_TYPES.map((item) => item.permissions.assignmentReassign);
 export const WORK_ORDER_VERIFY_PERMISSIONS = WORK_ORDER_TYPES.flatMap((item) => [
   item.permissions.verificationApprove,
+  item.permissions.reporterApprove,
+  item.permissions.reporterReject,
   item.permissions.verificationReject,
 ]);
 export const WORK_ORDER_TRANSFER_PERMISSIONS = WORK_ORDER_TYPES.flatMap((item) => [

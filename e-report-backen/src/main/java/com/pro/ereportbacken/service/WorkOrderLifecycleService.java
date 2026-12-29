@@ -150,6 +150,7 @@ public class WorkOrderLifecycleService {
                 request.getResponsibleDepartmentId());
         UUID responsibleDepartmentId = resolveResponsibleDepartmentId(
                 workOrder, request.getResponsibleOrgId(), request.getResponsibleDepartmentId(), assignee);
+        accessPolicy.requireAssignmentTarget(workOrder, WorkOrderAction.CREATE_ASSIGNMENT, assignee, responsibleDepartmentId);
         WorkOrderAssignment assignment = createPendingAssignment(
                 workOrder,
                 assignee,
@@ -188,6 +189,7 @@ public class WorkOrderLifecycleService {
                 request.getResponsibleDepartmentId());
         UUID responsibleDepartmentId = resolveResponsibleDepartmentId(
                 workOrder, request.getResponsibleOrgId(), request.getResponsibleDepartmentId(), assignee);
+        accessPolicy.requireAssignmentTarget(workOrder, WorkOrderAction.REASSIGN, assignee, responsibleDepartmentId);
         WorkOrderAssignment currentAssignment = currentAssignment(workOrder);
         if (currentAssignment != null
                 && Objects.equals(currentAssignment.getAssignee().getId(), assignee.getId())) {
@@ -452,6 +454,7 @@ public class WorkOrderLifecycleService {
                         request.getResponsibleDepartmentId());
                 UUID responsibleDepartmentId = resolveResponsibleDepartmentId(
                         workOrder, responsibleOrgId, request.getResponsibleDepartmentId(), target);
+                accessPolicy.requireAssignmentTarget(workOrder, WorkOrderAction.REASSIGN, target, responsibleDepartmentId);
                 WorkOrderAssignment pending = createPendingAssignment(
                         workOrder,
                         target,
@@ -604,7 +607,6 @@ public class WorkOrderLifecycleService {
         }
         candidateIds = candidateIds.stream()
                 .filter(candidateId -> !excludedIds.contains(candidateId))
-                .limit(ASSIGNMENT_CANDIDATE_LIMIT)
                 .toList();
         if (candidateIds.isEmpty()) {
             return List.of();
@@ -621,7 +623,9 @@ public class WorkOrderLifecycleService {
                 ));
         return userRepository.findByTenantIdAndIdIn(workOrder.getTenantId(), candidateIds).stream()
                 .filter(user -> orgs.containsKey(user.getOrgUnitId()))
+                .filter(user -> accessPolicy.canAssignTo(workOrder, action, user, user.getDepartmentId()))
                 .filter(user -> isEligibleAssignee(workOrder, user, user.getOrgUnitId(), null))
+                .limit(ASSIGNMENT_CANDIDATE_LIMIT)
                 .map(user -> new AssignmentCandidateDTO(
                         user.getId(),
                         user.getUsername(),
@@ -779,9 +783,7 @@ public class WorkOrderLifecycleService {
                 || !isActiveOrganization(workOrder.getTenantId(), responsibleOrgId)) {
             return false;
         }
-        String respondPermission = com.pro.ereportbacken.security.PermissionCatalog
-                .requireWorkOrderEntry(workOrder.type()).responseSubmitPermission();
-        return userAuthorizationCache.snapshot(candidate).authorities().contains(respondPermission)
+        return accessPolicy.canRespondAfterAssignment(workOrder, candidate, userAuthorizationCache.snapshot(candidate))
                 && hierarchyService.treeContains(
                 workOrder.getTenantId(), candidate.getOrgUnitId(), responsibleOrgId)
                 && departmentParticipationService.departmentContainsMember(

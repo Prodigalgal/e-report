@@ -13,6 +13,7 @@ import com.pro.ereportbacken.repository.OrgUnitRepository;
 import com.pro.ereportbacken.repository.UserRepository;
 import com.pro.ereportbacken.repository.WorkOrderAssignmentRepository;
 import com.pro.ereportbacken.repository.WorkOrderRepository;
+import com.pro.ereportbacken.security.AccountScopePolicy;
 import com.pro.ereportbacken.security.AdministrativeControlAction;
 import com.pro.ereportbacken.security.AdministrativeControlService;
 import com.pro.ereportbacken.security.OrganizationScopeAuthorizationService;
@@ -78,6 +79,11 @@ public class UserOrganizationMovePreviewService {
         UUID tenantId = tenantContext.requireTenantId();
         User target = userRepository.findByTenantIdAndId(tenantId, membershipId)
                 .orElseThrow(() -> new IllegalArgumentException("目标用户不存在。"));
+        administrativeControlService.require(target, AdministrativeControlAction.MOVE_ORGANIZATION);
+        AccountScopePolicy.requireIfAuthenticated(PermissionCatalog.USER_MANAGE_VIEW, target);
+        AccountScopePolicy.requireIfAuthenticated(PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, target);
+        AccountScopePolicy.requireIfAuthenticated(PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE,
+                tenantId, membershipId, request.targetOrgUnitId(), null);
         if (target.getOrgUnitId().equals(request.targetOrgUnitId())) {
             throw new IllegalArgumentException("目标组织必须不同于当前所属组织。");
         }
@@ -93,8 +99,6 @@ public class UserOrganizationMovePreviewService {
                 PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, sourceOrganization.getId());
         scopeAuthorizationService.requireOrganizationAccess(
                 PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, targetOrganization.getId());
-        administrativeControlService.require(target, AdministrativeControlAction.MOVE_ORGANIZATION);
-
         requireValidSystemIdentityDestination(target, targetOrganization.getId());
 
         UserOrganizationMoveAuthorizationPlanner.Plan authorizationPlan =

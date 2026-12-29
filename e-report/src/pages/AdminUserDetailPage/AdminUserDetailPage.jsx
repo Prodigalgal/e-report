@@ -24,6 +24,7 @@ import { formatDateTime } from '../../utils/formatDate.js';
 import { validateUserProfile } from '../../utils/userProfileValidation';
 import PasswordPolicyHint from '../../components/Auth/PasswordPolicyHint.jsx';
 import EmailNotificationPreferencesPanel from '../../components/Profile/EmailNotificationPreferencesPanel.jsx';
+import PositionPanel from '../../components/Admin/PositionPanel.jsx';
 import AuthorizationEditorDialog from '../../components/Admin/AuthorizationEditorDialog.jsx';
 import { filterAuthorizationGrants } from '../../components/Admin/authorizationEditorWorkflow.js';
 import { evaluatePassword, passwordsMatch } from '../../utils/passwordPolicy.js';
@@ -516,10 +517,11 @@ export default function AdminUserDetailPage() {
         setLoading(true);
         setPageError('');
         try {
-            const [detailResponse, authorizationResponse] = await Promise.all([
-                apiClient.get('/admin/users/' + userId + '/detail'),
-                canViewAuthorization ? apiClient.get(`/admin/users/${userId}/authorization`) : Promise.resolve({ data: null }),
-            ]);
+            const detailResponse = await apiClient.get('/admin/users/' + userId + '/detail');
+            const viewGrants = canViewAuthorization
+                && detailResponse.data.capabilities?.actions?.VIEW_AUTHORIZATION?.allowed !== false;
+            const authorizationResponse = viewGrants
+                ? await apiClient.get(`/admin/users/${userId}/authorization`) : { data: null };
             setDetail(detailResponse.data);
             setAuthorization(authorizationResponse.data);
         } catch (error) {
@@ -754,6 +756,17 @@ export default function AdminUserDetailPage() {
                 </Grid>
             </Paper>
 
+            {canViewAuthorization && capability('VIEW_AUTHORIZATION').allowed && (
+                <PositionPanel
+                    key={[userId, user.orgUnitId, user.departmentId, user.authorizationVersion].join('/')}
+                    userId={userId} editable={editable}
+                    onApplied={() => {
+                        setSnackbar({ open: true, message: '岗位变更已生效。', severity: 'success' });
+                        loadDetail();
+                    }}
+                />
+            )}
+
             <Grid container spacing={1.5} sx={{ alignItems: 'stretch' }}>
                 <Grid size={{ xs: 12, lg: 4 }}>
                     <Paper variant="outlined" sx={{ height: '100%', p: 2 }}>
@@ -774,8 +787,8 @@ export default function AdminUserDetailPage() {
                 <Grid size={{ xs: 12, lg: 8 }}>
                     <Paper variant="outlined" sx={{ height: '100%', p: 2 }}>
                         <SectionHeader
-                            title="当前权限"
-                            subtitle={authorization ? `${authorization.effectivePermissionCount} 项有效权限，共 ${authorizationGrants.length} 条可见授权` : '无权查看授权详情'}
+                            title="直接授权"
+                            subtitle={authorization ? `${authorization.effectivePermissionCount} 项有效权限，共 ${authorizationGrants.length} 条直接授权记录` : '无权查看授权详情'}
                         />
                         {!authorization ? (
                             <Typography color="text.secondary">当前账号没有用户授权查看权限。</Typography>

@@ -26,6 +26,7 @@ import com.pro.ereportbacken.repository.AuthorizationProfileRepository;
 import com.pro.ereportbacken.repository.PermissionGrantRepository;
 import com.pro.ereportbacken.repository.PermissionRepository;
 import com.pro.ereportbacken.repository.UserRepository;
+import com.pro.ereportbacken.security.AccountScopePolicy;
 import com.pro.ereportbacken.security.AdministrativeControlAction;
 import com.pro.ereportbacken.security.AdministrativeControlService;
 import com.pro.ereportbacken.security.PermissionCatalog;
@@ -107,7 +108,7 @@ public class AuthorizationAdministrationService {
     public UserAuthorizationViewDTO view(UUID membershipId) {
         UUID tenantId = tenantContext.requireTenantId();
         User target = requireTarget(tenantId, membershipId);
-        requireAuthority(PermissionCatalog.USER_AUTHORIZATION_VIEW);
+        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_VIEW);
         administrativeControlService.require(target, AdministrativeControlAction.VIEW_AUTHORIZATION);
         LocalDateTime now = UtcTime.now();
         List<PermissionGrant> currentGrants = currentGrants(tenantId, membershipId);
@@ -126,7 +127,7 @@ public class AuthorizationAdministrationService {
     public AuthorizationOptionsDTO options(UUID membershipId) {
         UUID tenantId = tenantContext.requireTenantId();
         User target = requireTarget(tenantId, membershipId);
-        requireAuthority(PermissionCatalog.USER_AUTHORIZATION_VIEW);
+        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_VIEW);
         administrativeControlService.require(target, AdministrativeControlAction.VIEW_AUTHORIZATION);
         TenantUserDetails actor = currentPrincipal();
         Set<String> grantablePermissions = grantablePermissionNames(actor, UtcTime.now());
@@ -169,6 +170,7 @@ public class AuthorizationAdministrationService {
         UUID tenantId = tenantContext.requireTenantId();
         User target = requireTarget(tenantId, membershipId);
         administrativeControlService.require(target, AdministrativeControlAction.MANAGE_ACCESS);
+        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_VIEW);
         AuthorizationPlanRequestDTO normalized = normalizeAndExpand(tenantId, target.getId(), request);
         PlanAnalysis analysis = analyze(target, actor, normalized, UtcTime.now());
         String requestJson = writeJson(normalized);
@@ -199,6 +201,7 @@ public class AuthorizationAdministrationService {
         UUID tenantId = tenantContext.requireTenantId();
         User target = requireTarget(tenantId, membershipId);
         administrativeControlService.require(target, AdministrativeControlAction.MANAGE_ACCESS);
+        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_VIEW);
         AuthorizationPlanRequestDTO normalized = normalizeAndExpand(tenantId, target.getId(), request);
         PlanAnalysis analysis = analyze(target, actor, normalized, UtcTime.now());
         return new AuthorizationPlanResponseDTO(
@@ -215,6 +218,12 @@ public class AuthorizationAdministrationService {
     @Transactional(readOnly = true)
     public AuthorizationPlanResponseDTO previewNewUserImportPlan(
             UUID targetOrgUnitId, List<AuthorizationOperationRequestDTO> operations) {
+        return previewNewUserImportPlan(targetOrgUnitId, null, operations);
+    }
+
+    @Transactional(readOnly = true)
+    public AuthorizationPlanResponseDTO previewNewUserImportPlan(
+            UUID targetOrgUnitId, UUID targetDepartmentId, List<AuthorizationOperationRequestDTO> operations) {
         TenantUserDetails actor = currentPrincipal();
         UUID tenantId = tenantContext.requireTenantId();
         if (!actor.tenantId().equals(tenantId)
@@ -226,6 +235,7 @@ public class AuthorizationAdministrationService {
         target.setId(UUID.randomUUID());
         target.setTenantId(tenantId);
         target.setOrgUnitId(targetOrgUnitId);
+        target.setDepartmentId(targetDepartmentId);
         target.setAuthorizationVersion(0L);
         AuthorizationPlanRequestDTO normalized = normalizeAndExpand(
                 tenantId, null, new AuthorizationPlanRequestDTO(0L, operations));
@@ -270,8 +280,10 @@ public class AuthorizationAdministrationService {
                 || !plan.getOperatorMembershipId().equals(actor.membershipId())) {
             throw new AccessDeniedException("授权变更计划不属于当前操作人或目标用户。");
         }
-        User target = requireTarget(tenantId, membershipId);
+        User target = userRepository.findByTenantIdAndIdForAuthorizationUpdate(tenantId, membershipId)
+                .orElseThrow(() -> new IllegalArgumentException("目标用户不存在。"));
         administrativeControlService.require(target, AdministrativeControlAction.MANAGE_ACCESS);
+        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_VIEW);
         String normalizedKey = idempotencyKey.trim();
         if (plan.getStatus() == AuthorizationChangePlanStatus.APPLIED) {
             if (!normalizedKey.equals(plan.getIdempotencyKey())) {
@@ -305,6 +317,7 @@ public class AuthorizationAdministrationService {
                                  AuthorizationPlanRequestDTO request,
                                  LocalDateTime now) {
         administrativeControlService.require(target, AdministrativeControlAction.MANAGE_ACCESS);
+        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_VIEW);
         if (!Objects.equals(request.expectedAuthorizationVersion(), target.getAuthorizationVersion())) {
             throw new IllegalStateException("用户授权已发生变化，请刷新后重新预览。");
         }
@@ -321,17 +334,19 @@ public class AuthorizationAdministrationService {
         for (AuthorizationOperationRequestDTO operation : request.operations()) {
             switch (operation.type()) {
                 case GRANT_PERMISSION -> {
-                    requireAuthority(PermissionCatalog.USER_AUTHORIZATION_GRANT);
+                    requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_GRANT);
+                    if (operation.templateId() != null) {
+                        requireTargetAction(target, PermissionCatalog.AUTHORIZATION_TEMPLATE_APPLY);
+                    }
                     Permission permission = requirePermission(operation.permissionName());
                     ensureReason(operation.reason());
-                    if (current.stream().anyMatch(grant -> grant.getStatus() == PermissionGrantStatus.ACTIVE
-                            && grant.getPermissionId().equals(permission.getId()))
+                    if (current.stream().anyMatch(grant -> grant.getPermissionId().equals(permission.getId()))
                             || !addedPermissions.add(permission.getName())) {
                         throw new IllegalArgumentException("目标用户已经持有该原子权限，请使用调整操作：" + permission.getName());
                     }
                     PermissionGrant parent = requireDelegableActorGrant(
                             actor, permission, operation.expiresAt(), now);
-                    requireGrantOptionAuthority(operation.grantOption());
+                    requireGrantOptionAuthority(target, operation.grantOption());
                     requireTargetOrganizationScope(target, actor);
                     AuthorizationPlanResponseDTO.GrantSnapshot after = requestedSnapshot(
                             null, parent.getId(), permission, PermissionGrantStatus.ACTIVE,
@@ -342,7 +357,7 @@ public class AuthorizationAdministrationService {
                     resultingCount++;
                 }
                 case ADJUST_PERMISSION -> {
-                    requireAuthority(PermissionCatalog.USER_AUTHORIZATION_ADJUST);
+                    requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_ADJUST);
                     PermissionGrant grant = requireCurrentGrant(grantsById, operation.grantId(), removed);
                     Permission sourcePermission = requirePermission(permissionsById, grant);
                     Permission targetPermission = StringUtils.hasText(operation.permissionName())
@@ -354,14 +369,13 @@ public class AuthorizationAdministrationService {
                     boolean adjustedGrantOption = operation.grantOption() == null
                             ? Boolean.TRUE.equals(grant.getGrantOption())
                             : Boolean.TRUE.equals(operation.grantOption());
-                    requireGrantOptionAuthority(adjustedGrantOption);
+                    requireGrantOptionAuthority(target, adjustedGrantOption);
                     ensureReason(operation.reason());
                     boolean permissionChanging = !sourcePermission.getId().equals(targetPermission.getId());
                     if (permissionChanging) {
-                        requireAuthority(PermissionCatalog.USER_AUTHORIZATION_GRANT);
-                        requireAuthority(PermissionCatalog.USER_AUTHORIZATION_REVOKE);
-                        if (current.stream().anyMatch(existing -> existing.getStatus() == PermissionGrantStatus.ACTIVE
-                                && existing.getPermissionId().equals(targetPermission.getId()))
+                        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_GRANT);
+                        requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_REVOKE);
+                        if (current.stream().anyMatch(existing -> existing.getPermissionId().equals(targetPermission.getId()))
                                 || !addedPermissions.add(targetPermission.getName())) {
                             throw new IllegalArgumentException(
                                     "目标用户已经持有替换后的原子权限：" + targetPermission.getName());
@@ -385,7 +399,7 @@ public class AuthorizationAdministrationService {
                                             operation.validFrom(), operation.expiresAt()))));
                 }
                 case REVOKE_PERMISSION -> {
-                    requireAuthority(PermissionCatalog.USER_AUTHORIZATION_REVOKE);
+                    requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_REVOKE);
                     PermissionGrant grant = requireCurrentGrant(grantsById, operation.grantId(), removed);
                     Permission permission = requirePermission(permissionsById, grant);
                     requireGrantManageable(target, actor, grant, permission, false);
@@ -398,7 +412,7 @@ public class AuthorizationAdministrationService {
                     resultingCount--;
                 }
                 case REATTACH_PERMISSION -> {
-                    requireAuthority(PermissionCatalog.USER_AUTHORIZATION_REATTACH);
+                    requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_REATTACH);
                     PermissionGrant grant = grantsById.get(operation.grantId());
                     if (grant == null || grant.getStatus() != PermissionGrantStatus.SUSPENDED_UPSTREAM) {
                         throw new IllegalArgumentException("只有上游失效而暂停的授权可以重新挂接。");
@@ -477,10 +491,18 @@ public class AuthorizationAdministrationService {
             throw new IllegalArgumentException("单次授权变更不能超过" + MAX_PLAN_OPERATIONS + "项。");
         }
         List<AuthorizationOperationRequestDTO> expanded = new ArrayList<>();
-        Set<String> existingPermissionNames = targetMembershipId == null
-                ? Set.of()
-                : currentActivePermissionNames(tenantId, targetMembershipId);
-        Set<String> templatePlannedPermissionNames = new HashSet<>(existingPermissionNames);
+        Map<UUID, Boolean> templateGrantOptions = new HashMap<>();
+        Set<UUID> suspendedPermissions = new HashSet<>();
+        if (targetMembershipId != null && request.operations().stream()
+                .anyMatch(op -> op.type() == AuthorizationOperationType.APPLY_TEMPLATE)) {
+            for (PermissionGrant grant : currentGrants(tenantId, targetMembershipId)) {
+                if (grant.getStatus() == PermissionGrantStatus.SUSPENDED_UPSTREAM) {
+                    suspendedPermissions.add(grant.getPermissionId());
+                } else {
+                    templateGrantOptions.put(grant.getPermissionId(), Boolean.TRUE.equals(grant.getGrantOption()));
+                }
+            }
+        }
         for (AuthorizationOperationRequestDTO operation : request.operations()) {
             if (operation.type() != AuthorizationOperationType.APPLY_TEMPLATE) {
                 expanded.add(normalize(operation));
@@ -504,14 +526,20 @@ public class AuthorizationAdministrationService {
                 if (permission == null || !PermissionCatalog.contains(permission.getName())) {
                     throw new IllegalStateException("岗位模板引用了无效权限。" );
                 }
-                if (!templatePlannedPermissionNames.add(permission.getName())) {
+                if (suspendedPermissions.contains(permission.getId())) {
+                    throw new IllegalArgumentException("模板权限上游已暂停，请先重新挂接或撤销：" + permission.getDisplayName());
+                }
+                boolean grantOption = Boolean.TRUE.equals(operation.grantOption());
+                Boolean existing = templateGrantOptions.putIfAbsent(permission.getId(), grantOption);
+                if (existing != null) {
+                    requireCompatibleTemplateOption(permission.getDisplayName(), existing, grantOption);
                     continue;
                 }
                 expanded.add(new AuthorizationOperationRequestDTO(
                         AuthorizationOperationType.GRANT_PERMISSION,
                         null,
                         null,
-                        null,
+                        template.getId(),
                         permission.getName(),
                         operation.validFrom(),
                         operation.expiresAt(),
@@ -530,18 +558,11 @@ public class AuthorizationAdministrationService {
         return new AuthorizationPlanRequestDTO(request.expectedAuthorizationVersion(), List.copyOf(expanded));
     }
 
-    private Set<String> currentActivePermissionNames(UUID tenantId, UUID membershipId) {
-        List<PermissionGrant> grants = grantRepository.findByTenantIdAndMembershipIdAndStatus(
-                tenantId, membershipId, PermissionGrantStatus.ACTIVE);
-        Map<UUID, String> permissionNames = permissionRepository.findAllById(
-                        grants.stream().map(PermissionGrant::getPermissionId).collect(Collectors.toSet()))
-                .stream()
-                .filter(permission -> PermissionCatalog.contains(permission.getName()))
-                .collect(Collectors.toMap(Permission::getId, Permission::getName));
-        return grants.stream()
-                .map(grant -> permissionNames.get(grant.getPermissionId()))
-                .filter(Objects::nonNull)
-                .collect(Collectors.toUnmodifiableSet());
+    static void requireCompatibleTemplateOption(String displayName, boolean existing, boolean requested) {
+        if (requested && !existing) {
+            throw new IllegalArgumentException("已有或待授予的权限「" + displayName
+                    + "」不可转授。追加模板不会修改已有权限，请取消模板转授或先单独调整该权限。");
+        }
     }
 
     private AuthorizationOperationRequestDTO normalize(AuthorizationOperationRequestDTO operation) {
@@ -606,10 +627,9 @@ public class AuthorizationAdministrationService {
         if (isSystemManagedGrant(grant)) {
             return new Manageability(false, "系统基线 Grant 只能由系统授权流程维护。");
         }
-        if (!actor.getAuthorities().stream().anyMatch(authority ->
-                authority.getAuthority().equals(PermissionCatalog.USER_AUTHORIZATION_ADJUST)
-                        || authority.getAuthority().equals(PermissionCatalog.USER_AUTHORIZATION_REVOKE))) {
-            return new Manageability(false, "缺少授权调整或撤销权限。");
+        if (!AccountScopePolicy.covers(actor.authorizationSnapshot(), PermissionCatalog.USER_AUTHORIZATION_ADJUST, target)
+                && !AccountScopePolicy.covers(actor.authorizationSnapshot(), PermissionCatalog.USER_AUTHORIZATION_REVOKE, target)) {
+            return new Manageability(false, "缺少授权调整或撤销权限，或目标账号超出对应管理范围。");
         }
         if (actor.authorizationSnapshot().systemKey() == UserSystemKey.SUPER_ADMINISTRATOR) {
             return new Manageability(true, null);
@@ -812,9 +832,14 @@ public class AuthorizationAdministrationService {
         }
     }
 
-    private void requireGrantOptionAuthority(Boolean grantOption) {
+    private void requireTargetAction(User target, String permission) {
+        requireAuthority(permission);
+        AccountScopePolicy.requireIfAuthenticated(permission, target);
+    }
+
+    private void requireGrantOptionAuthority(User target, Boolean grantOption) {
         if (Boolean.TRUE.equals(grantOption)) {
-            requireAuthority(PermissionCatalog.USER_AUTHORIZATION_GRANT_OPTION_ISSUE);
+            requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_GRANT_OPTION_ISSUE);
         }
     }
 

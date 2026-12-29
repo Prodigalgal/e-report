@@ -4,6 +4,8 @@ import java.util.UUID;
 
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO;
 import com.pro.ereportbacken.model.pojo.WorkOrder;
+import com.pro.ereportbacken.model.pojo.WorkOrderDepartmentParticipation;
+import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO.ScopeRule;
 import com.pro.ereportbacken.model.pojo.WorkOrderType;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.time.DisplayTime;
@@ -51,6 +53,10 @@ public class WorkOrderSpecification {
             Predicate accessPredicate = buildAccessPredicate(root, query, criteriaBuilder, filterDTO);
             if (accessPredicate != null) {
                 predicates.add(accessPredicate);
+            }
+
+            if (filterDTO.getDashboardScopes() != null) {
+                predicates.add(scopePredicate(root, query, criteriaBuilder, filterDTO, filterDTO.getDashboardScopes()));
             }
 
             if (filterDTO.getReportingOrgUnitIds() != null) {
@@ -164,6 +170,11 @@ public class WorkOrderSpecification {
                 }
             });
         }
+        if (filterDTO.getWorkOrderScopes() != null) {
+            filterDTO.getWorkOrderScopes().forEach((type, scopes) -> accessPredicates.add(criteriaBuilder.and(
+                    criteriaBuilder.equal(root.get("reportType"), type),
+                    scopePredicate(root, query, criteriaBuilder, filterDTO, scopes))));
+        }
         Predicate claimable = buildClaimablePredicate(root, query, criteriaBuilder);
         if (filterDTO.getTenantWideClaimableTypes() != null && !filterDTO.getTenantWideClaimableTypes().isEmpty()) {
             accessPredicates.add(criteriaBuilder.and(
@@ -186,6 +197,40 @@ public class WorkOrderSpecification {
             return criteriaBuilder.disjunction();
         }
         return criteriaBuilder.or(accessPredicates.toArray(new Predicate[0]));
+    }
+
+    /** Each source stays paired with its own resource predicate before the union. */
+    private static Predicate scopePredicate(Root<WorkOrder> root, CriteriaQuery<?> query, CriteriaBuilder cb,
+                                            WorkOrderFilterDTO filter, java.util.Set<ScopeRule> scopes) {
+        List<Predicate> alternatives = new ArrayList<>();
+        for (ScopeRule rule : scopes) {
+            Predicate predicate = switch (rule.scope()) {
+                case SELF, REPORTER -> cb.equal(root.get("reportedBy").get("id"), filter.getAccessMembershipId());
+                case PARTICIPANT -> buildParticipantPredicate(root, query, cb, filter.getTenantId(),
+                        filter.getAccessMembershipId());
+                case ORGANIZATION, ORGANIZATION_TREE, SPECIFIED_ORGANIZATIONS ->
+                        root.get("ownerOrgId").in(rule.ids());
+                case REPORTING_DEPARTMENT -> root.get("reportingDepartmentId").in(rule.ids());
+                case RESPONSIBLE_DEPARTMENT -> root.get("responsibleDepartmentId").in(rule.ids());
+                case DEPARTMENT, DEPARTMENT_TREE, SPECIFIED_DEPARTMENTS -> {
+                    Subquery<UUID> sub = query.subquery(UUID.class);
+                    Root<WorkOrderDepartmentParticipation> member = sub.from(WorkOrderDepartmentParticipation.class);
+                    sub.select(member.get("id")).where(
+                            cb.equal(member.get("tenantId"), root.get("tenantId")),
+                            cb.equal(member.get("workOrderId"), root.get("id")),
+                            member.get("departmentId").in(rule.ids()),
+                            cb.isTrue(member.get("active")));
+                    yield cb.exists(sub);
+                }
+                case COLLABORATION -> rule.collaborationOrgId() == null ? cb.disjunction()
+                        : cb.and(cb.equal(root.get("ownerOrgId"), rule.collaborationOrgId()),
+                        cb.or(cb.isNull(root.get("responsibleDepartmentId")),
+                                root.get("responsibleDepartmentId").in(rule.ids())));
+                case LEGACY -> cb.disjunction(); // compiled separately, including retained organizations
+            };
+            alternatives.add(predicate);
+        }
+        return cb.or(alternatives.toArray(new Predicate[0]));
     }
 
     private static void addRelationshipOrganizationPredicates(

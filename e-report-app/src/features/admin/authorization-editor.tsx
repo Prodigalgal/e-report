@@ -30,6 +30,7 @@ import {
 } from '@/utils/format';
 import {
   buildAuthorizationDiffRows,
+  collectExcludedPermissionNames,
   filterAuthorizationGrants,
   filterPermissionOptions,
   type AuthorizationDiffFieldKey,
@@ -194,10 +195,15 @@ export function AuthorizationEditor({
     () => optionsQuery.data?.permissions.find(permission => permission.name === permissionDraft.permissionName),
     [optionsQuery.data?.permissions, permissionDraft.permissionName],
   );
-  const filteredPermissions = useMemo(
-    () => filterPermissionOptions(optionsQuery.data?.permissions, permissionSearch),
-    [optionsQuery.data?.permissions, permissionSearch],
+  const excludedNames = useMemo(
+    () => collectExcludedPermissionNames(authorizationQuery.data?.grants, operations, editingGrant),
+    [authorizationQuery.data?.grants, operations, editingGrant],
   );
+  const filteredPermissions = useMemo(
+    () => filterPermissionOptions(optionsQuery.data?.permissions, permissionSearch, excludedNames),
+    [optionsQuery.data?.permissions, permissionSearch, excludedNames],
+  );
+  const hasAvailablePermissions = optionsQuery.data?.permissions.some(permission => !excludedNames.has(permission.name));
   const visibleGrants = useMemo(
     () => filterAuthorizationGrants(authorizationQuery.data?.grants, grantSearch),
     [authorizationQuery.data?.grants, grantSearch],
@@ -307,7 +313,7 @@ export function AuthorizationEditor({
       ? formatApiErrorMessage(authorizationQuery.error || optionsQuery.error, '授权信息加载失败，请稍后重试。')
       : '')
     || (planMutation.error || applyMutation.error
-      ? formatApiErrorMessage(planMutation.error || applyMutation.error, '授权变更失败，请刷新后重试。')
+      ? formatApiErrorMessage(planMutation.error || applyMutation.error, '授权变更失败。') + ' 如授权已变更，请重新打开编辑器刷新。'
       : '');
 
   const primaryAction = () => {
@@ -380,7 +386,7 @@ export function AuthorizationEditor({
         primaryDisabled={!selectedTemplate}
       >
         <Text style={{ color: colors.primary, lineHeight: 20 }}>
-          岗位模板只用于一次性批量追加原子权限，保存后不再与用户授权绑定。
+          模板仅一次性追加直接授权，不会建立岗位任职。已有权限保留原设置。如需转授，请先单独调整已有的不可转授权限。上游失效的授权须先恢复或撤销。
         </Text>
         {!hasDelegableTemplates ? (
           <Text style={{ color: colors.warning }}>当前账号没有能够完整委派的岗位模板。</Text>
@@ -399,7 +405,7 @@ export function AuthorizationEditor({
         />
         {selectedTemplate ? (
           <View style={{ gap: 7, borderWidth: 1, borderColor: colors.border, borderRadius: 8, padding: 10 }}>
-            <Text style={{ color: colors.text, fontWeight: '900' }}>将追加的权限（{selectedTemplate.permissionNames.length}）</Text>
+            <Text style={{ color: colors.text, fontWeight: '900' }}>模板包含的权限（{selectedTemplate.permissionNames.length}）</Text>
             {selectedTemplate.permissionNames.map(permissionName => (
               <Text key={permissionName} selectable style={{ color: colors.muted, fontSize: 12 }}>
                 {permissionByName.get(permissionName)?.displayName || permissionName} · {permissionName}
@@ -439,15 +445,18 @@ export function AuthorizationEditor({
           </Text>
         ) : null}
         {!hasDelegablePermissions ? (
-          <Text style={{ color: colors.warning }}>当前账号没有 grantOption=true 的可转授权原子权限。</Text>
-        ) : null}
-        <PermissionPicker
-          permissions={filteredPermissions}
-          selectedPermission={selectedPermission}
-          search={permissionSearch}
-          onSearchChange={setPermissionSearch}
-          onSelect={permission => setPermissionDraft(current => ({ ...current, permissionName: permission.name }))}
-        />
+          <Text style={{ color: colors.warning }}>当前账号没有可转授的原子权限。</Text>
+        ) : !hasAvailablePermissions ? (
+          <Text style={{ color: colors.muted }}>可选权限均已授予该用户或已在待变更清单中。请在当前直接授权中调整有效期或转授能力。</Text>
+        ) : (
+          <PermissionPicker
+            permissions={filteredPermissions}
+            selectedPermission={selectedPermission}
+            search={permissionSearch}
+            onSearchChange={setPermissionSearch}
+            onSelect={permission => setPermissionDraft(current => ({ ...current, permissionName: permission.name }))}
+          />
+        )}
         <ValidityEditor
           validFrom={permissionDraft.validFrom}
           expiresAt={permissionDraft.expiresAt}
@@ -538,7 +547,7 @@ function PermissionPicker({
         ))}
         {permissions.length === 0 ? (
           <Text style={{ color: colors.muted, padding: 8 }}>
-            {search.trim() ? '没有匹配的原子权限。' : '当前没有可转授权的原子权限。'}
+            没有匹配的原子权限。
           </Text>
         ) : null}
       </View>
@@ -576,7 +585,7 @@ function ValidityEditor({
   );
 }
 
-function DateTimeField({
+export function DateTimeField({
   label, emptyLabel, value, onChange,
 }: {
   label: string;
@@ -626,7 +635,7 @@ function AuthorizationGrantList({
   return (
     <View style={{ borderWidth: 1, borderColor: colors.border, borderRadius: 8, overflow: 'hidden' }}>
       <View style={{ backgroundColor: colors.surfaceAlt, padding: 11 }}>
-        <Text style={{ color: colors.text, fontWeight: '900' }}>当前 Grant 清单（{grants.length}）</Text>
+        <Text style={{ color: colors.text, fontWeight: '900' }}>当前直接授权（{grants.length}）</Text>
       </View>
       {grants.map(grant => (
         <View key={grant.id} style={{ gap: 5, borderTopWidth: 1, borderTopColor: colors.border, padding: 11 }}>

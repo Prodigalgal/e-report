@@ -73,7 +73,7 @@ class UserCredentialRevocationTests {
     void adminPasswordResetUsesUnifiedCredentialRevocation() {
         User user = user();
         when(tenantContext.currentTenantIdOrDefault()).thenReturn(user.getTenantId());
-        when(userRepository.findByTenantIdAndId(user.getTenantId(), user.getId()))
+        when(userRepository.findByTenantIdAndIdForAuthorizationUpdate(user.getTenantId(), user.getId()))
                 .thenReturn(Optional.of(user));
         when(passwordEncoder.encode("reset-password")).thenReturn("encoded-reset-password");
 

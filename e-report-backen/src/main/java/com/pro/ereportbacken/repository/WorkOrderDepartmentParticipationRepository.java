@@ -20,6 +20,9 @@ public interface WorkOrderDepartmentParticipationRepository
     List<WorkOrderDepartmentParticipation> findByTenantIdAndWorkOrderIdOrderByStartedAtAsc(
             UUID tenantId, UUID workOrderId);
 
+    boolean existsByTenantIdAndWorkOrderIdAndDepartmentIdInAndActiveTrue(
+            UUID tenantId, UUID workOrderId, Set<UUID> departmentIds);
+
     @Query("""
             SELECT DISTINCT participation.workOrderId
             FROM WorkOrderDepartmentParticipation participation

@@ -21,6 +21,7 @@ import com.pro.ereportbacken.repository.AuthorizationProfileVersionRepository;
 import com.pro.ereportbacken.repository.OrgUnitRepository;
 import com.pro.ereportbacken.repository.UserRepository;
 import com.pro.ereportbacken.repository.UserWorkOrderPerformanceRepository;
+import com.pro.ereportbacken.security.AccountScopePolicy;
 import com.pro.ereportbacken.security.TenantContext;
 import com.pro.ereportbacken.security.OrganizationScopeAuthorizationService;
 import com.pro.ereportbacken.security.PermissionCatalog;
@@ -122,8 +123,8 @@ public class UserService {
         User user = new User();
         user.setTenantId(tenantId);
         UUID orgUnitId = resolveOrgUnitId(tenantId, userDTO.getOrgUnitId());
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(PermissionCatalog.USER_MANAGE_CREATE, orgUnitId);
         user.setOrgUnitId(orgUnitId);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_CREATE, user, orgUnitId, userDTO.getDepartmentId());
         if (userDTO.getDepartmentId() != null) {
             departmentService.requireAssignable(tenantId, orgUnitId, userDTO.getDepartmentId());
             user.setDepartmentId(userDTO.getDepartmentId());
@@ -149,8 +150,18 @@ public class UserService {
 
     public User findUserById(UUID userId) {
         User user = findTenantUserById(userId);
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(PermissionCatalog.USER_MANAGE_VIEW, user.getOrgUnitId());
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_VIEW, user);
         return user;
+    }
+
+    void requireAccountAccess(String permission, User user) {
+        requireAccountAccess(permission, user, user.getOrgUnitId(), user.getDepartmentId());
+    }
+
+    void requireAccountAccess(String permission, User user, UUID organizationId, UUID departmentId) {
+        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(permission, organizationId);
+        AccountScopePolicy.requireIfAuthenticated(permission, user.getTenantId(), user.getId(),
+                organizationId, departmentId);
     }
 
     @Transactional(readOnly = true)
@@ -235,55 +246,52 @@ public class UserService {
 
     @Transactional
     public User updateUserDetails(UUID userId, UserUpdateRequestDTO dto) {
-        User user = findTenantUserById(userId);
+        User user = lockTenantUser(userId);
         boolean nameChanging = StringUtils.hasText(dto.getName())
                 && !Objects.equals(dto.getName().trim(), user.getName());
         boolean contactDetailsChanging = contactDetailsChanged(user, dto);
-        boolean profileDetailsChanging = nameChanging || contactDetailsChanging;
         boolean organizationChanging = dto.getOrgUnitId() != null
                 && !Objects.equals(dto.getOrgUnitId(), user.getOrgUnitId());
-        if (nameChanging) {
-            scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                    PermissionCatalog.USER_MANAGE_UPDATE_DETAILS, user.getOrgUnitId());
+        if (!nameChanging && !contactDetailsChanging && !organizationChanging) {
+            requireAccountAccess(PermissionCatalog.USER_MANAGE_VIEW, user);
+            return user;
         }
-        if (profileDetailsChanging) {
-            administrativeControlService.require(user,
-                    identityDetailsChanged(user, dto)
-                            ? AdministrativeControlAction.UPDATE_IDENTITY
-                            : AdministrativeControlAction.UPDATE_DETAILS);
+        if (nameChanging) {
+            requireAccountAccess(PermissionCatalog.USER_MANAGE_UPDATE_DETAILS, user);
+            administrativeControlService.require(user, AdministrativeControlAction.UPDATE_DETAILS);
         }
         if (contactDetailsChanging) {
-            scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                    PermissionCatalog.USER_MANAGE_CONTACT_UPDATE, user.getOrgUnitId());
+            requireAccountAccess(PermissionCatalog.USER_MANAGE_CONTACT_UPDATE, user);
+            administrativeControlService.require(user, AdministrativeControlAction.UPDATE_IDENTITY);
         }
         if (organizationChanging) {
+            requireAccountAccess(PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, user);
+            administrativeControlService.require(user, AdministrativeControlAction.MOVE_ORGANIZATION);
             if (dto.getExpectedAuthorizationVersion() == null) {
                 throw new IllegalArgumentException("调整所属组织前必须先预览变化。");
             }
             if (!Objects.equals(dto.getExpectedAuthorizationVersion(), user.getAuthorizationVersion())) {
                 throw new IllegalStateException("用户资料或授权已发生变化，请刷新详情后重新预览。");
             }
-            scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                    PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, user.getOrgUnitId());
-            administrativeControlService.require(user, AdministrativeControlAction.MOVE_ORGANIZATION);
         }
 
-        if (StringUtils.hasText(dto.getName())) {
-            user.setName(dto.getName());
+        if (nameChanging) {
+            user.setName(dto.getName().trim());
         }
-        String phone = UserContactPolicy.normalizeRequiredPhone(dto.getPhone());
-        String email = UserContactPolicy.normalizeOptionalEmail(dto.getEmail());
-        requireUniqueContacts(user, phone, email);
-        user.setPhone(phone);
-        user.setEmail(email);
+        if (contactDetailsChanging) {
+            String phone = UserContactPolicy.normalizeRequiredPhone(dto.getPhone());
+            String email = UserContactPolicy.normalizeOptionalEmail(dto.getEmail());
+            requireUniqueContacts(user, phone, email);
+            user.setPhone(phone);
+            user.setEmail(email);
+        }
         if (organizationChanging) {
             UUID targetOrgUnitId = resolveOrgUnitId(user.getTenantId(), dto.getOrgUnitId());
             if (isSystemProtected(user)
                     && !targetOrgUnitId.equals(defaultTenantService.requireRootOrgUnit(user.getTenantId()).getId())) {
                 throw new IllegalArgumentException("系统管理员必须归属租户根组织。");
             }
-            scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                    PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, targetOrgUnitId);
+            requireAccountAccess(PermissionCatalog.USER_MANAGE_ORGANIZATION_MOVE, user, targetOrgUnitId, null);
             applyOrganizationMoveAuthorizationStrategy(user, targetOrgUnitId, dto.getOrganizationMoveStrategy());
             user.setOrgUnitId(targetOrgUnitId);
             user.setDepartmentId(null);
@@ -300,7 +308,8 @@ public class UserService {
 
     @Transactional
     public User updateAdministration(UUID userId, UserAdministrationUpdateRequestDTO request) {
-        User user = findTenantUserById(userId);
+        User user = lockTenantUser(userId);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_VIEW, user);
         User result = user;
         if (request.details() != null && detailsChanged(user, request.details())) {
             result = updateUserDetails(userId, request.details());
@@ -313,7 +322,8 @@ public class UserService {
 
     @Transactional
     public User moveOrganization(UUID userId, UserOrganizationMovePreviewRequestDTO request) {
-        User user = findTenantUserById(userId);
+        User user = lockTenantUser(userId);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_VIEW, user);
         UserUpdateRequestDTO details = new UserUpdateRequestDTO();
         details.setName(user.getName());
         details.setPhone(user.getPhone());
@@ -326,13 +336,15 @@ public class UserService {
 
     @Transactional
     public User moveDepartment(UUID userId, UserDepartmentMoveRequestDTO request) {
-        User user = findTenantUserById(userId);
+        User user = lockTenantUser(userId);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_VIEW, user);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE, user);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE, user,
+                user.getOrgUnitId(), request.targetDepartmentId());
+        administrativeControlService.require(user, AdministrativeControlAction.MOVE_DEPARTMENT);
         if (!Objects.equals(request.expectedAuthorizationVersion(), user.getAuthorizationVersion())) {
             throw new IllegalStateException("用户资料或授权已发生变化，请刷新详情后重试。");
         }
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE, user.getOrgUnitId());
-        administrativeControlService.require(user, AdministrativeControlAction.MOVE_DEPARTMENT);
         if (request.targetDepartmentId() != null) {
             departmentService.requireAssignable(
                     user.getTenantId(), user.getOrgUnitId(), request.targetDepartmentId());
@@ -343,7 +355,8 @@ public class UserService {
         user.setDepartmentId(request.targetDepartmentId());
         incrementAuthorizationVersion(user);
         User saved = userRepository.save(user);
-        evictAuthorizationAfterCommit(saved);
+        // 任职与委派在原部门失效，连同下游授权快照一起刷新。
+        userAuthorizationCache.clearAfterCommit();
         return saved;
     }
 
@@ -358,13 +371,6 @@ public class UserService {
     }
 
     private boolean contactDetailsChanged(User user, UserUpdateRequestDTO details) {
-        String normalizedPhone = details.getPhone() == null ? null : details.getPhone().trim();
-        String normalizedEmail = StringUtils.hasText(details.getEmail()) ? details.getEmail().trim() : null;
-        return !Objects.equals(normalizedPhone, user.getPhone())
-                || !Objects.equals(normalizedEmail, user.getEmail());
-    }
-
-    private boolean identityDetailsChanged(User user, UserUpdateRequestDTO details) {
         String normalizedPhone = details.getPhone() == null ? null : details.getPhone().trim();
         String normalizedEmail = StringUtils.hasText(details.getEmail()) ? details.getEmail().trim() : null;
         return !Objects.equals(normalizedPhone, user.getPhone())
@@ -451,7 +457,7 @@ public class UserService {
 
     @Transactional
     public User updateUserStatus(UUID userId, String statusStr) {
-        User user = findTenantUserById(userId);
+        User user = lockTenantUser(userId);
         UserStatus newStatus;
         try {
             newStatus = UserStatus.valueOf(statusStr.toUpperCase());
@@ -459,8 +465,7 @@ public class UserService {
             throw new IllegalArgumentException("Invalid status value: '" + statusStr + "'. Valid statuses are: " +
                     java.util.Arrays.stream(UserStatus.values()).map(Enum::name).collect(Collectors.joining(", ")));
         }
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                UserStatusPermissionPolicy.permissionForTransition(user.getStatus(), newStatus), user.getOrgUnitId());
+        requireAccountAccess(UserStatusPermissionPolicy.permissionForTransition(user.getStatus(), newStatus), user);
         administrativeControlService.require(user, AdministrativeControlAction.UPDATE_STATUS);
         if (isSystemProtected(user) && newStatus != UserStatus.ACTIVE) {
             throw new IllegalArgumentException("系统管理员账号不能停用或锁定。");
@@ -474,12 +479,11 @@ public class UserService {
 
     @Transactional
     public void adminResetPassword(UUID userId, String newPassword) {
-        User user = findTenantUserById(userId);
+        User user = lockTenantUser(userId);
         if (isSystemProtected(user) && scopeAuthorizationService.hasTenantPrincipal()) {
             throw new IllegalArgumentException("系统管理员密码只能通过受控的系统配置更新。");
         }
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                PermissionCatalog.USER_MANAGE_RESET_PASSWORD, user.getOrgUnitId());
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_RESET_PASSWORD, user);
         administrativeControlService.require(user, AdministrativeControlAction.RESET_PASSWORD);
         passwordPolicy.requireValid(newPassword, new PasswordPolicy.PasswordContext(
                 user.getUsername(), user.getName(), user.getPhone(), user.getEmail()),
@@ -495,9 +499,8 @@ public class UserService {
 
     @Transactional
     public void deleteUser(UUID userId) {
-        User user = findTenantUserById(userId);
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                PermissionCatalog.USER_MANAGE_DELETE, user.getOrgUnitId());
+        User user = lockTenantUser(userId);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_DELETE, user);
         administrativeControlService.require(user, AdministrativeControlAction.DELETE_OR_RESTORE);
 
         // 系统身份账号必须通过受控运维流程管理，不能从普通用户管理入口删除。
@@ -524,9 +527,8 @@ public class UserService {
 
     @Transactional
     public User restoreUser(UUID userId) {
-        User user = findTenantUserById(userId);
-        scopeAuthorizationService.requireOrganizationAccessIfAuthenticated(
-                PermissionCatalog.USER_MANAGE_RESTORE, user.getOrgUnitId());
+        User user = lockTenantUser(userId);
+        requireAccountAccess(PermissionCatalog.USER_MANAGE_RESTORE, user);
         administrativeControlService.require(user, AdministrativeControlAction.DELETE_OR_RESTORE);
 
         if (user.getStatus() != UserStatus.DELETED) {
@@ -582,6 +584,10 @@ public class UserService {
                 criteriaBuilder.equal(root.get("tenantId"), tenantId);
         if (scopeAuthorizationService.hasTenantPrincipal()) {
             var organizationAccess = scopeAuthorizationService.accessFor(requiredPermission);
+            spec = spec.and(AccountScopePolicy.currentSpecification(requiredPermission));
+            if (PermissionCatalog.USER_EXPORT_CREATE.equals(requiredPermission)) {
+                spec = spec.and(AccountScopePolicy.currentSpecification(PermissionCatalog.USER_MANAGE_VIEW));
+            }
             if (!organizationAccess.tenantWide()) {
                 spec = spec.and((root, query, criteriaBuilder) ->
                         organizationAccess.orgUnitIds().isEmpty()
@@ -740,23 +746,11 @@ public class UserService {
                 user.getTenantId(), Set.of(user.getOrgUnitId())).get(user.getOrgUnitId());
         Map<String, UserManagementCapabilitiesDTO.Decision> actions = new java.util.LinkedHashMap<>();
         for (AdministrativeControlAction action : AdministrativeControlAction.values()) {
-            var decision = administrativeControlService.decide(user, action);
+            var decision = administrativeControlService.capability(user, action);
             actions.put(action.name(), new UserManagementCapabilitiesDTO.Decision(
                     decision.allowed(), decision.reasonCode(), decision.message()));
         }
-        var contactControl = administrativeControlService.decide(
-                user, AdministrativeControlAction.UPDATE_IDENTITY);
-        boolean hasContactPermission = scopeAuthorizationService.accessFor(
-                PermissionCatalog.USER_MANAGE_CONTACT_UPDATE).orgUnitIds().contains(user.getOrgUnitId());
-        boolean canUpdateContact = contactControl.allowed() && hasContactPermission;
-        String contactReasonCode = canUpdateContact ? null
-                : contactControl.allowed() ? "MISSING_CONTACT_PERMISSION" : contactControl.reasonCode();
-        String contactMessage = canUpdateContact ? null
-                : contactControl.allowed() ? "缺少联系方式修改权限或目标组织超出管理范围。" : contactControl.message();
-        actions.put("UPDATE_CONTACT", new UserManagementCapabilitiesDTO.Decision(
-                canUpdateContact,
-                contactReasonCode,
-                contactMessage));
+        actions.put("UPDATE_CONTACT", actions.get(AdministrativeControlAction.UPDATE_IDENTITY.name()));
         return new UserManagementCapabilitiesDTO(
                 organizationName, actions);
     }
@@ -786,6 +780,11 @@ public class UserService {
 
     private User findTenantUserById(UUID userId) {
         return userRepository.findByTenantIdAndId(tenantContext.currentTenantIdOrDefault(), userId)
+                .orElseThrow(() -> new EntityNotFoundException("User not found with id: " + userId));
+    }
+
+    private User lockTenantUser(UUID userId) {
+        return userRepository.findByTenantIdAndIdForAuthorizationUpdate(tenantContext.currentTenantIdOrDefault(), userId)
                 .orElseThrow(() -> new EntityNotFoundException("User not found with id: " + userId));
     }
 }

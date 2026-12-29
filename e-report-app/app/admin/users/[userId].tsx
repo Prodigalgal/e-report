@@ -19,6 +19,7 @@ import { formatApiErrorMessage } from '@/api/http';
 import { evaluatePassword, passwordsMatch } from '@/auth/password-policy';
 import { useAuth } from '@/auth/auth-provider';
 import { ADMIN_PERMISSIONS } from '@/constants/work-orders';
+import { PositionPanel } from '@/features/admin/position-panel';
 import { AuthorizationEditor } from '@/features/admin/authorization-editor';
 import { filterAuthorizationGrants } from '@/features/admin/authorization-editor-workflow';
 import { EmailNotificationPreferencesPanel } from '@/features/profile/email-notification-preferences-panel';
@@ -127,7 +128,7 @@ export default function AdminUserDetailScreen() {
   const authorizationQuery = useQuery({
     queryKey: ['admin-user-authorization', userId],
     queryFn: () => fetchAdminUserAuthorization(userId!),
-    enabled: canViewAuthorization && !!userId,
+    enabled: canViewAuthorization && !!userId && !!detailQuery.data?.capabilities.actions.VIEW_AUTHORIZATION?.allowed,
   });
   const orgUnitsQuery = useQuery({
     queryKey: ['admin-org-units-for-users'],
@@ -176,6 +177,7 @@ export default function AdminUserDetailScreen() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
         queryClient.invalidateQueries({ queryKey: ['admin-user-authorization', userId] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-user-positions', userId] }),
       ]);
     },
   });
@@ -192,7 +194,11 @@ export default function AdminUserDetailScreen() {
       queryClient.setQueryData(['admin-user-detail', userId], saved);
       setActiveDialog(null);
       setMessage('所属部门已更新。');
-      await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-user-authorization', userId] }),
+        queryClient.invalidateQueries({ queryKey: ['admin-user-positions', userId] }),
+      ]);
     },
   });
 
@@ -397,11 +403,22 @@ export default function AdminUserDetailScreen() {
           </Card>
         )}
 
+        {canViewAuthorization && capability('VIEW_AUTHORIZATION').allowed && (
+          <PositionPanel key={userId} userId={userId} editable={editable} onApplied={async () => {
+            setMessage('岗位变更已生效。');
+            await Promise.all([
+              detailQuery.refetch(),
+              authorizationQuery.refetch(),
+              queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+            ]);
+          }} />
+        )}
+
         <Card style={{ gap: 10 }}>
-          <Text style={{ color: colors.text, fontSize: 18, fontWeight: '900' }}>当前权限</Text>
+          <Text style={{ color: colors.text, fontSize: 18, fontWeight: '900' }}>直接授权</Text>
           <Text style={{ color: colors.muted }}>
             {authorizationQuery.data
-              ? `${authorizationQuery.data.effectivePermissionCount} 项有效权限，共 ${authorizationGrants.length} 条可见授权`
+              ? `${authorizationQuery.data.effectivePermissionCount} 项有效权限，共 ${authorizationGrants.length} 条直接授权记录`
               : '无权查看授权详情'}
           </Text>
           {authorizationQuery.isLoading && <ActivityIndicator color={colors.primary} />}
@@ -680,8 +697,11 @@ export default function AdminUserDetailScreen() {
           queryClient.setQueryData(['admin-user-authorization', userId], authorization);
           setActiveDialog(null);
           setMessage('用户授权已按预览计划更新。');
-          await detailQuery.refetch();
-          await queryClient.invalidateQueries({ queryKey: ['admin-users'] });
+          await Promise.all([
+            detailQuery.refetch(),
+            queryClient.invalidateQueries({ queryKey: ['admin-users'] }),
+            queryClient.invalidateQueries({ queryKey: ['admin-user-positions', userId] }),
+          ]);
         }}
       />
 

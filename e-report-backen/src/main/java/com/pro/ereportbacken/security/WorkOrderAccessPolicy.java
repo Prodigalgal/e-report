@@ -1,6 +1,9 @@
 package com.pro.ereportbacken.security;
 
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO;
+import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO.ScopeRule;
+import com.pro.ereportbacken.security.UserAuthorizationSnapshot.EffectivePermissionGrant;
+import com.pro.ereportbacken.time.UtcTime;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.WorkOrder;
 import com.pro.ereportbacken.model.pojo.WorkOrderStatus;
@@ -19,6 +22,7 @@ import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
+import java.time.LocalDateTime;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Collection;
@@ -98,16 +102,18 @@ public class WorkOrderAccessPolicy {
         Set<WorkOrderAction> requestedActions = Set.copyOf(Arrays.asList(actions));
         return PermissionCatalog.workOrderEntries().stream()
                 .filter(entry -> requestedActions.stream()
-                        .map(action -> permissionFor(entry, action))
-                        .anyMatch(authorities::contains))
+                        .anyMatch(action -> authorities.contains(permissionFor(entry, action))
+                                || hasReporterPermission(authorities, entry, action)))
                 .map(PermissionCatalog.WorkOrderEntry::type)
                 .collect(Collectors.toUnmodifiableSet());
     }
 
     public void requirePermission(WorkOrderType type, WorkOrderAction action) {
         UserAuthorizationSnapshot snapshot = currentAuthorizationSnapshot();
-        String permission = permissionFor(PermissionCatalog.requireWorkOrderEntry(type), action);
-        if (!snapshot.authorities().contains(permission)) {
+        PermissionCatalog.WorkOrderEntry entry = PermissionCatalog.requireWorkOrderEntry(type);
+        String permission = permissionFor(entry, action);
+        if (!snapshot.authorities().contains(permission)
+                && !hasReporterPermission(snapshot.authorities(), entry, action)) {
             throw new AccessDeniedException("当前账号没有执行该工单动作的权限：" + permission);
         }
     }
@@ -132,6 +138,47 @@ public class WorkOrderAccessPolicy {
                 || !organizationAccessible(snapshot, targetOrgId)) {
             throw new AccessDeniedException("当前工单动作权限未覆盖目标组织。" );
         }
+    }
+
+    /** One dispatch grant must cover both the work order and the proposed target. */
+    public boolean canAssignTo(WorkOrder order, WorkOrderAction action, User candidate, UUID departmentId) {
+        if (action != WorkOrderAction.CREATE_ASSIGNMENT && action != WorkOrderAction.REASSIGN) return false;
+        UserAuthorizationSnapshot actor = currentAuthorizationSnapshot();
+        if (!actor.tenantId().equals(order.getTenantId()) || !actor.tenantId().equals(candidate.getTenantId())
+                || !organizationAccessible(actor, order.getOwnerOrgId())
+                || !organizationAccessible(actor, candidate.getOrgUnitId())) return false;
+        String code = permissionFor(PermissionCatalog.requireWorkOrderEntry(order.type()), action);
+        for (EffectivePermissionGrant source : actor.activeGrants(code, UtcTime.now())) {
+            Set<UUID> ids = source.scopeIds();
+            boolean allowed = switch (source.scope()) {
+                case LEGACY -> true;
+                case ORGANIZATION, ORGANIZATION_TREE, SPECIFIED_ORGANIZATIONS ->
+                        covers(ids, order.getOwnerOrgId()) && covers(ids, candidate.getOrgUnitId());
+                case REPORTING_DEPARTMENT -> covers(ids, order.getReportingDepartmentId())
+                        && covers(ids, candidate.getDepartmentId()) && covers(ids, departmentId);
+                case RESPONSIBLE_DEPARTMENT, DEPARTMENT, DEPARTMENT_TREE, SPECIFIED_DEPARTMENTS ->
+                        covers(ids, order.getResponsibleDepartmentId())
+                                && covers(ids, candidate.getDepartmentId()) && covers(ids, departmentId);
+                default -> false;
+            };
+            if (allowed) return true;
+        }
+        return false;
+    }
+
+    public void requireAssignmentTarget(WorkOrder order, WorkOrderAction action, User candidate, UUID departmentId) {
+        if (!canAssignTo(order, action, candidate, departmentId)) {
+            throw new AccessDeniedException("派单权限未同时覆盖工单和目标处理人员。");
+        }
+    }
+
+    /** Evaluate the post-assignment handler relationship before creating an assignment. */
+    public boolean canRespondAfterAssignment(WorkOrder order, User candidate, UserAuthorizationSnapshot snapshot) {
+        String permission = PermissionCatalog.requireWorkOrderEntry(order.type()).responseSubmitPermission();
+        WorkOrderRelationships afterAssignment = new WorkOrderRelationships(
+                isUserReporter(order, snapshot), false, true, false, true);
+        return permits(snapshot, candidate, order, WorkOrderAction.SUBMIT_RESPONSE,
+                afterAssignment, permission, false);
     }
 
     public void requireReadAccess(WorkOrder workOrder) {
@@ -196,22 +243,33 @@ public class WorkOrderAccessPolicy {
         Map<WorkOrderType, Set<UUID>> participantOrgUnitsByType = new LinkedHashMap<>();
 
         boolean hasGrant = false;
-        Set<String> authorities = snapshot.authorities();
+        LocalDateTime now = UtcTime.now();
         Set<UUID> naturalOrganizations = hierarchyService.descendantIds(snapshot.tenantId(), snapshot.orgUnitId());
         boolean systemRoot = snapshot.systemKey() == com.pro.ereportbacken.model.pojo.UserSystemKey.SUPER_ADMINISTRATOR;
+        Map<WorkOrderType, Set<ScopeRule>> scoped = new LinkedHashMap<>();
+        ScopeRule collaboration = null;
         for (PermissionCatalog.WorkOrderEntry entry : PermissionCatalog.workOrderEntries()) {
-            if (!authorities.contains(permissionSelector.apply(entry))) {
-                continue;
+            for (EffectivePermissionGrant grant : snapshot.activeGrants(permissionSelector.apply(entry), now)) {
+                hasGrant = true;
+                if (grant.scope() != DataScope.LEGACY) {
+                    if (grant.scope() == DataScope.COLLABORATION && collaboration == null) {
+                        collaboration = compileReadScope(grant);
+                    }
+                    ScopeRule rule = grant.scope() == DataScope.COLLABORATION ? collaboration : compileReadScope(grant);
+                    scoped.computeIfAbsent(entry.type(), ignored -> new LinkedHashSet<>()).add(rule);
+                    continue;
+                }
+                if (systemRoot) {
+                    tenantWideTypes.add(entry.type());
+                } else {
+                    orgUnitsByType.put(entry.type(), naturalOrganizations);
+                }
+                tenantWideReporterTypes.add(entry.type());
+                tenantWideParticipantTypes.add(entry.type());
             }
-            hasGrant = true;
-            if (systemRoot) {
-                tenantWideTypes.add(entry.type());
-            } else {
-                orgUnitsByType.put(entry.type(), naturalOrganizations);
-            }
-            tenantWideReporterTypes.add(entry.type());
-            tenantWideParticipantTypes.add(entry.type());
         }
+        scopedFilter.setWorkOrderScopes(scoped);
+        scopedFilter.setDashboardScopes(null);
         if (requireAtLeastOneGrant && !hasGrant) {
             throw new AccessDeniedException("当前账号没有导出工单的权限。");
         }
@@ -235,6 +293,29 @@ public class WorkOrderAccessPolicy {
             }
         }
         return scopedFilter;
+    }
+
+    public WorkOrderFilterDTO applyDashboardScope() {
+        WorkOrderFilterDTO filter = applySearchScope(new WorkOrderFilterDTO());
+        List<EffectivePermissionGrant> dashboardGrants = currentAuthorizationSnapshot()
+                .activeGrants(PermissionCatalog.DASHBOARD_STATISTICS_VIEW, UtcTime.now());
+        // The HTTP route checks the dashboard permission; legacy internal callers use the view scope.
+        if (!dashboardGrants.isEmpty()
+                && dashboardGrants.stream().noneMatch(grant -> grant.scope() == DataScope.LEGACY)) {
+            filter.setDashboardScopes(dashboardGrants.stream()
+                    .map(this::compileReadScope).collect(Collectors.toUnmodifiableSet()));
+        }
+        return filter;
+    }
+
+    private ScopeRule compileReadScope(EffectivePermissionGrant grant) {
+        if (grant.scope() != DataScope.COLLABORATION) {
+            return new ScopeRule(grant.scope(), grant.scopeIds(), null);
+        }
+        User operator = currentUserOrThrow();
+        Set<UUID> departments = departmentParticipationService.collaboratingDepartments(operator);
+        return new ScopeRule(DataScope.COLLABORATION, departments,
+                departments.isEmpty() ? null : operator.getOrgUnitId());
     }
 
     public Set<String> allowedActions(WorkOrder workOrder) {
@@ -390,34 +471,100 @@ public class WorkOrderAccessPolicy {
         return hasScopedPermission(workOrder, action, relationships, operator);
     }
 
-    private boolean hasScopedPermission(WorkOrder workOrder,
-                                        WorkOrderAction action,
-                                        WorkOrderRelationships relationships,
-                                        User operator) {
+    private boolean hasScopedPermission(WorkOrder order, WorkOrderAction action,
+                                        WorkOrderRelationships links, User operator) {
         UserAuthorizationSnapshot snapshot = currentAuthorizationSnapshot();
-        String permission = permissionFor(PermissionCatalog.requireWorkOrderEntry(workOrder.type()), action);
-        if (!snapshot.authorities().contains(permission)) {
-            return false;
+        PermissionCatalog.WorkOrderEntry entry = PermissionCatalog.requireWorkOrderEntry(order.type());
+        String reporterPermission = reporterPermissionFor(entry, action);
+        return permits(snapshot, operator, order, action, links, permissionFor(entry, action), false)
+                || (reporterPermission != null && links.reporter()
+                && permits(snapshot, operator, order, action, links, reporterPermission, true));
+    }
+
+    /** Evaluate the requested person's own grants, without replacing the inspecting administrator's context. */
+    public boolean diagnose(UserAuthorizationSnapshot snapshot, User operator,
+                            WorkOrder order, String permissionName) {
+        if (!snapshot.tenantId().equals(order.getTenantId()) || !snapshot.tenantId().equals(operator.getTenantId())
+                || !snapshot.membershipId().equals(operator.getId())) return false;
+        PermissionCatalog.WorkOrderEntry entry = PermissionCatalog.requireWorkOrderEntry(order.type());
+        for (WorkOrderAction action : WorkOrderAction.values()) {
+            boolean reporterOnly = permissionName.equals(reporterPermissionFor(entry, action));
+            if (reporterOnly || permissionName.equals(permissionFor(entry, action))) {
+                return permits(snapshot, operator, order, action, relationships(order, snapshot), permissionName,
+                        reporterOnly);
+            }
         }
-        boolean ownerAccessible = organizationAccessible(snapshot, workOrder.getOwnerOrgId());
-        return switch (action) {
-            case VIEW, EXPORT, HISTORY, AUDIT, READ_ATTACHMENT ->
-                    readOrganizationAccessible(snapshot, workOrder, ownerAccessible)
-                            || relationships.reporter() || relationships.participant();
-            case ACCEPT_ASSIGNMENT, REJECT_ASSIGNMENT -> relationships.pendingHandler();
-            case SUBMIT_RESPONSE, HOLD, RESUME -> relationships.currentHandler();
-            case WITHDRAW -> relationships.reporter();
-            case SELF_APPROVE_VERIFICATION, SELF_REJECT_VERIFICATION ->
-                    ownerAccessible && relationships.responseSubmitter();
-            case REPORT -> true;
-            case CLAIM -> ownerAccessible
-                    && operator != null
-                    && departmentParticipationService.canCollaborateForClaim(
-                    workOrder.getTenantId(), workOrder.getResponsibleDepartmentId(), operator);
-            case CREATE_ASSIGNMENT, REASSIGN, APPROVE_VERIFICATION,
-                    REJECT_VERIFICATION, CANCEL, TRANSFER_CREATE, TRANSFER_CANCEL -> ownerAccessible;
-            case TRANSFER_ACCEPT, TRANSFER_REJECT -> true;
+        return false;
+    }
+
+    private boolean permits(UserAuthorizationSnapshot snapshot, User operator, WorkOrder order,
+                            WorkOrderAction action, WorkOrderRelationships links, String permission,
+                            boolean reporterOnly) {
+        if (reporterOnly && !links.reporter()) return false;
+        List<EffectivePermissionGrant> sources = snapshot.activeGrants(permission, UtcTime.now());
+        if (sources.isEmpty()) return false;
+        boolean read = switch (action) {
+            case VIEW, EXPORT, HISTORY, AUDIT, READ_ATTACHMENT -> true;
+            default -> false;
         };
+        if (!read && !meetsActionRequirements(snapshot, operator, order, action, links)) return false;
+        for (EffectivePermissionGrant source : sources) {
+            if (source.scope() == DataScope.LEGACY) {
+                if (!read || links.reporter() || links.participant()
+                        || readOrganizationAccessible(snapshot, order,
+                        organizationAccessible(snapshot, order.getOwnerOrgId()))) return true;
+            } else if (withinScope(source, order, links, operator, read)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean meetsActionRequirements(UserAuthorizationSnapshot snapshot, User operator,
+                                            WorkOrder order, WorkOrderAction action, WorkOrderRelationships links) {
+        return switch (action) {
+            case ACCEPT_ASSIGNMENT, REJECT_ASSIGNMENT -> links.pendingHandler();
+            case SUBMIT_RESPONSE, HOLD, RESUME -> links.currentHandler();
+            case WITHDRAW -> links.reporter();
+            case SELF_APPROVE_VERIFICATION, SELF_REJECT_VERIFICATION ->
+                    organizationAccessible(snapshot, order.getOwnerOrgId()) && links.responseSubmitter();
+            case CLAIM -> organizationAccessible(snapshot, order.getOwnerOrgId()) && operator != null
+                    && departmentParticipationService.canCollaborateForClaim(
+                    order.getTenantId(), order.getResponsibleDepartmentId(), operator);
+            case CREATE_ASSIGNMENT, REASSIGN, APPROVE_VERIFICATION,
+                    REJECT_VERIFICATION, CANCEL, TRANSFER_CREATE, TRANSFER_CANCEL ->
+                    organizationAccessible(snapshot, order.getOwnerOrgId());
+            case REPORT, TRANSFER_ACCEPT, TRANSFER_REJECT -> true;
+            default -> false;
+        };
+    }
+
+    private boolean withinScope(EffectivePermissionGrant grant, WorkOrder order,
+                                WorkOrderRelationships links, User operator, boolean read) {
+        Set<UUID> ids = grant.scopeIds();
+        return switch (grant.scope()) {
+            case SELF, REPORTER -> links.reporter();
+            case PARTICIPANT -> links.participant();
+            case ORGANIZATION, ORGANIZATION_TREE, SPECIFIED_ORGANIZATIONS -> covers(ids, order.getOwnerOrgId());
+            case REPORTING_DEPARTMENT -> covers(ids, order.getReportingDepartmentId());
+            case RESPONSIBLE_DEPARTMENT -> covers(ids, order.getResponsibleDepartmentId());
+            case DEPARTMENT, DEPARTMENT_TREE, SPECIFIED_DEPARTMENTS -> read
+                    ? departmentParticipationService.participates(order, ids)
+                    : covers(ids, order.getResponsibleDepartmentId());
+            case COLLABORATION -> {
+                User acting = operator == null ? currentUserOrThrow() : operator;
+                yield acting.getOrgUnitId().equals(order.getOwnerOrgId()) && acting.getDepartmentId() != null
+                        && (order.getResponsibleDepartmentId() == null
+                        ? !departmentParticipationService.collaboratingDepartments(acting).isEmpty()
+                        : departmentParticipationService.canCollaborateForClaim(
+                                order.getTenantId(), order.getResponsibleDepartmentId(), acting));
+            }
+            case LEGACY -> false;
+        };
+    }
+
+    private static boolean covers(Set<UUID> ids, UUID id) {
+        return id != null && ids.contains(id);
     }
 
     private boolean readOrganizationAccessible(UserAuthorizationSnapshot snapshot,
@@ -510,6 +657,21 @@ public class WorkOrderAccessPolicy {
             throw new AccessDeniedException("无法识别当前登录用户。" );
         }
         return username;
+    }
+
+    private boolean hasReporterPermission(Set<String> authorities,
+                                          PermissionCatalog.WorkOrderEntry entry,
+                                          WorkOrderAction action) {
+        String permission = reporterPermissionFor(entry, action);
+        return permission != null && authorities.contains(permission);
+    }
+
+    private String reporterPermissionFor(PermissionCatalog.WorkOrderEntry entry, WorkOrderAction action) {
+        return switch (action) {
+            case APPROVE_VERIFICATION -> entry.reporterApprovePermission();
+            case REJECT_VERIFICATION -> entry.reporterRejectPermission();
+            default -> null;
+        };
     }
 
     private String permissionFor(PermissionCatalog.WorkOrderEntry entry, WorkOrderAction action) {

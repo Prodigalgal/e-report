@@ -206,8 +206,8 @@ public final class BuiltInAuthorizationProfileCatalog {
         add(templates, profile(workOrderProfileKey(entry.type(), WorkOrderDuty.REPORTER), typeName + "提单员",
                 "提交、跟踪并验收本人提交的" + typeName + "。", order[0]++,
                 entry.reportPermission(), entry.viewPermission(), entry.historyPermission(),
-                entry.attachmentReadPermission(), entry.verificationApprovePermission(),
-                entry.verificationRejectPermission(), entry.withdrawPermission()));
+                entry.attachmentReadPermission(), entry.reporterApprovePermission(),
+                entry.reporterRejectPermission(), entry.withdrawPermission()));
         String workerDisplayName = entry.type() == WorkOrderType.BOX_DOOR_OPEN
                 ? "装维关箱处理员"
                 : typeName + "处理员";
