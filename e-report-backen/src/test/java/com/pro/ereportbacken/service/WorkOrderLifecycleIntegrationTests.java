@@ -733,6 +733,36 @@ class WorkOrderLifecycleIntegrationTests {
     }
 
     @Test
+    void reworkDoesNotFollowWorkerWhoMovedOutOfTheOwnerOrganization() {
+        UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
+        UUID rootOrgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();
+        User reporter = createUser(tenantId, rootOrgId, roleName(WorkOrderType.NETWORK_FAULT, WorkOrderDuty.REPORTER));
+        User firstWorker = createUser(tenantId, rootOrgId, roleName(WorkOrderType.NETWORK_FAULT, WorkOrderDuty.WORKER));
+        User secondWorker = createUser(tenantId, rootOrgId, roleName(WorkOrderType.NETWORK_FAULT, WorkOrderDuty.WORKER));
+        User verifier = createUser(tenantId, rootOrgId, roleName(WorkOrderType.NETWORK_FAULT, WorkOrderDuty.VERIFIER));
+
+        authenticate(reporter);
+        WorkOrderResponseDTO created = workOrderService.createWorkOrder(createNetworkFaultRequest("跨组织返工"));
+        authenticate(firstWorker);
+        WorkOrderResponseDTO claimed = workOrderService.claimWorkOrder(
+                created.getId(), versionCommand(created.getVersion()));
+        WorkOrderResponseDTO responded = workOrderService.respondToWorkOrder(
+                created.getId(), responseRequest(claimed.getVersion(), "原处理人已回单"));
+
+        firstWorker.setOrgUnitId(userRepository.findByTenantIdAndUsername(tenantId, "zhangpu").orElseThrow().getOrgUnitId());
+        userRepository.saveAndFlush(firstWorker);
+        authenticate(verifier);
+        WorkOrderResponseDTO rejected = workOrderService.verifyWorkOrder(
+                created.getId(), verificationRequest(responded, VerificationDecision.REJECTED, "原处理人已调离"));
+        assertThat(rejected.getStatusCode()).isEqualTo(WorkOrderStatus.IN_PROGRESS.getCode());
+        assertThat(rejected.getCurrentAssignment()).isNull();
+        authenticate(secondWorker);
+        assertThat(workOrderService.getWorkOrderById(created.getId()).getAllowedActions()).contains("CLAIM");
+        var reclaimed = workOrderService.claimWorkOrder(created.getId(), versionCommand(rejected.getVersion()));
+        assertThat(reclaimed.getCurrentAssignment().membershipId()).isEqualTo(secondWorker.getId());
+    }
+
+    @Test
     void rejectedResponseWithoutEligiblePreviousWorkerUsesReassignPermissionForCandidates() {
         UUID tenantId = defaultTenantService.requireDefaultTenant().getId();
         UUID rootOrgId = defaultTenantService.requireRootOrgUnit(tenantId).getId();

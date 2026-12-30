@@ -78,7 +78,7 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
   return (
     <>
       <Card style={{ gap: 10 }}>
-        <SectionHeader title="跨组织调拨" subtitle="管理员接收后转入目标组织待领取，驳回或撤销后恢复原状态和处理人" />
+        <SectionHeader title="跨组织调拨" subtitle="接收后转入目标组织待领取，驳回或撤销后恢复原状态和处理人。发起人只能撤销，须由另一名管理员确认。" />
         {canCreate && <AppButton title="发起调拨" variant="secondary" onPress={() => openDialog({ type: 'create' })} />}
         {transfersQuery.isLoading && <ActivityIndicator color={colors.primary} />}
         {!!transfersQuery.error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(transfersQuery.error, '加载调拨记录失败。')}</Text>}
@@ -111,7 +111,7 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
         {!!mutation.error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(mutation.error, '跨组织调拨操作失败，请刷新工单后重试。')}</Text>}
         {dialog?.type === 'create' ? (
           <>
-            <Text style={{ color: colors.warning }}>目标组织管理员接收后，当前处理责任会撤销，工单回到目标组织待领取状态。</Text>
+            <Text style={{ color: colors.warning }}>提交后暂停处理，由另一名有目标组织权限的管理员确认。接收后解除原处理关系，工单进入目标组织待领取队列。</Text>
             {targetsQuery.isLoading ? <ActivityIndicator color={colors.primary} /> : (
               <SelectField
                 label="目标组织"

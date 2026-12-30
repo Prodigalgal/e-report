@@ -56,9 +56,10 @@ export default function WorkOrderDetailScreen() {
     enabled: Boolean(id),
   });
 
+  const canViewHistory = query.data?.allowedViews.includes('HISTORY') === true;
   useEffect(() => {
-    setActiveSection(query.data?.statusCode === 'PENDING_TRANSFER' ? 'transfer' : 'details');
-  }, [id, query.data?.statusCode]);
+    setActiveSection(canViewHistory && query.data?.statusCode === 'PENDING_TRANSFER' ? 'transfer' : 'details');
+  }, [id, query.data?.statusCode, canViewHistory]);
 
   if (query.isLoading) {
     return (
@@ -84,7 +85,6 @@ export default function WorkOrderDetailScreen() {
   const priorityTone = priorityPresentation(workOrder.priority);
   const slaTone = slaRiskPresentation(workOrder.slaRiskLevel);
   const slaSummary = formatSlaSummary(workOrder);
-  const canViewHistory = workOrder.allowedViews.includes('HISTORY');
   const canViewAttachments = workOrder.allowedViews.includes('ATTACHMENTS');
   const reportAttachments = workOrder.attachments.filter((attachment) => attachment.attachmentStage !== 'RESPONSE');
   const responseAttachments = workOrder.attachments.filter((attachment) => attachment.attachmentStage === 'RESPONSE');
@@ -150,7 +150,7 @@ export default function WorkOrderDetailScreen() {
         { value: 'details', label: '工单信息' },
         ...(canViewAttachments ? [{ value: 'attachments', label: `附件 (${workOrder.attachments.length})` }] : []),
         ...(canViewHistory ? [{ value: 'history', label: '处理记录' }] : []),
-        { value: 'transfer', label: '跨组织调拨' },
+        ...(canViewHistory ? [{ value: 'transfer', label: '跨组织调拨' }] : []),
       ]} />
       <SectionContent value="details" selected={activeSection}>
         <Card style={{ gap: 8, borderColor: slaTone.border, backgroundColor: slaTone.surface }}>
@@ -232,7 +232,7 @@ export default function WorkOrderDetailScreen() {
 
       </SectionContent>
       <SectionContent value="transfer" selected={activeSection}>
-        <WorkOrderOrganizationTransfer workOrder={workOrder} onChanged={() => query.refetch()} />
+        {canViewHistory && <WorkOrderOrganizationTransfer workOrder={workOrder} onChanged={() => query.refetch()} />}
       </SectionContent>
       <SectionContent value="history" selected={activeSection}>
         {canViewHistory && <WorkOrderHistory workOrderId={workOrder.id} version={workOrder.version} />}

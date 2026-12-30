@@ -35,7 +35,6 @@ public class WorkOrderLifecycleService {
     private final UserRepository userRepository;
     private final OrgUnitRepository orgUnitRepository;
     private final UserAuthorizationCache userAuthorizationCache;
-    private final OrganizationHierarchyService hierarchyService;
     private final WorkOrderAttachmentService attachmentService;
     private final WorkOrderAccessPolicy accessPolicy;
     private final WorkOrderSlaService slaService;
@@ -53,7 +52,6 @@ public class WorkOrderLifecycleService {
                                      UserRepository userRepository,
                                      OrgUnitRepository orgUnitRepository,
                                      UserAuthorizationCache userAuthorizationCache,
-                                     OrganizationHierarchyService hierarchyService,
                                      WorkOrderAttachmentService attachmentService,
                                      WorkOrderAccessPolicy accessPolicy,
                                      WorkOrderSlaService slaService,
@@ -70,7 +68,6 @@ public class WorkOrderLifecycleService {
         this.userRepository = userRepository;
         this.orgUnitRepository = orgUnitRepository;
         this.userAuthorizationCache = userAuthorizationCache;
-        this.hierarchyService = hierarchyService;
         this.attachmentService = attachmentService;
         this.accessPolicy = accessPolicy;
         this.slaService = slaService;
@@ -89,7 +86,12 @@ public class WorkOrderLifecycleService {
         requireAnyStatus(workOrder, WorkOrderStatus.SUBMITTED, WorkOrderStatus.IN_PROGRESS);
         accessPolicy.requireActionAccess(workOrder, WorkOrderAction.CLAIM);
         requireNoActiveAssignments(workOrder);
-        requireActiveOrganization(workOrder.getTenantId(), workOrder.getResponsibleOrgId());
+        requireActiveOrganization(workOrder.getTenantId(), workOrder.getOwnerOrgId());
+        if (!Objects.equals(workOrder.getOwnerOrgId(), workOrder.getResponsibleOrgId())) {
+            workOrder.setResponsibleOrgId(workOrder.getOwnerOrgId());
+            departmentParticipationService.changeResponsibleDepartment(workOrder, null, accessPolicy.currentMembershipId(),
+                    "领取时恢复归属组织责任");
+        }
 
         User operator = accessPolicy.currentUserOrThrow();
         if (!departmentParticipationService.canCollaborateForClaim(
@@ -441,6 +443,13 @@ public class WorkOrderLifecycleService {
                 rework.setAcceptedAt(verification.getVerifiedAt());
                 assignmentRepository.save(rework);
                 workOrder.setCurrentAssignment(rework);
+            } else if (!Objects.equals(workOrder.getOwnerOrgId(), workOrder.getResponsibleOrgId())
+                    || !Objects.equals(workOrder.getOwnerOrgId(), response.getAssignment().getResponsibleOrgId())
+                    || previousAssignee == null || !Objects.equals(workOrder.getOwnerOrgId(), previousAssignee.getOrgUnitId())) {
+                // 旧跨组织处理人或已调离人员不能自动接回返工，解除旧部门限制，交归属组织领取。
+                workOrder.setResponsibleOrgId(workOrder.getOwnerOrgId());
+                departmentParticipationService.changeResponsibleDepartment(workOrder, null, verifier.getId(),
+                        "原处理人已不在归属组织，返工退回本组织待领取");
             }
             if (request.getReassignToMembershipId() != null) {
                 accessPolicy.requireActionAccess(workOrder, WorkOrderAction.REASSIGN);
@@ -527,14 +536,10 @@ public class WorkOrderLifecycleService {
             throw conflict("终态工单不能再次取消。");
         }
         User operator = accessPolicy.currentUserOrThrow();
-        boolean reporterWithdrawal = workOrder.lifecycleStatus() == WorkOrderStatus.SUBMITTED
-                && workOrder.getCurrentAssignment() == null
-                && workOrder.getReportedBy() != null
-                && Objects.equals(workOrder.getReportedBy().getId(), operator.getId());
-        accessPolicy.requireActionAccess(
-                workOrder,
-                reporterWithdrawal ? WorkOrderAction.WITHDRAW : WorkOrderAction.CANCEL
-        );
+        // 提单人本人也可能是管理员。只有未处理且从未成功调拨的工单可走撤回流程。
+        if (!accessPolicy.hasActionAccess(workOrder, WorkOrderAction.WITHDRAW)) {
+            accessPolicy.requireActionAccess(workOrder, WorkOrderAction.CANCEL);
+        }
         WorkOrderAssignment current = currentAssignment(workOrder);
         if (current != null) {
             finishAssignment(current, AssignmentState.CANCELLED);
@@ -756,16 +761,16 @@ public class WorkOrderLifecycleService {
                                        User candidate,
                                        UUID responsibleOrgId,
                                        UUID responsibleDepartmentId) {
-        if (!Objects.equals(candidate.getTenantId(), workOrder.getTenantId()) || candidate.getStatus() != UserStatus.ACTIVE) {
+        if (candidate == null || workOrder.getOwnerOrgId() == null
+                || !workOrder.getOwnerOrgId().equals(responsibleOrgId)
+                || !workOrder.getOwnerOrgId().equals(candidate.getOrgUnitId())
+                || !Objects.equals(candidate.getTenantId(), workOrder.getTenantId()) || candidate.getStatus() != UserStatus.ACTIVE) {
             return false;
         }
-        if (!isActiveOrganization(workOrder.getTenantId(), candidate.getOrgUnitId())
-                || !isActiveOrganization(workOrder.getTenantId(), responsibleOrgId)) {
+        if (!isActiveOrganization(workOrder.getTenantId(), responsibleOrgId)) {
             return false;
         }
         return accessPolicy.canRespondAfterAssignment(workOrder, candidate, userAuthorizationCache.snapshot(candidate))
-                && hierarchyService.treeContains(
-                workOrder.getTenantId(), candidate.getOrgUnitId(), responsibleOrgId)
                 && departmentParticipationService.departmentContainsMember(
                 workOrder.getTenantId(), responsibleDepartmentId, candidate);
     }

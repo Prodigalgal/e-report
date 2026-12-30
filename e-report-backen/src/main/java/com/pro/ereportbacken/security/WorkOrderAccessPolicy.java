@@ -5,6 +5,9 @@ import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO.ScopeRule;
 import com.pro.ereportbacken.security.UserAuthorizationSnapshot.EffectivePermissionGrant;
 import com.pro.ereportbacken.security.UserAuthorizationSnapshot.Origin;
 import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationRelationType;
+import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationTransfer;
+import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationTransferStatus;
+import com.pro.ereportbacken.repository.WorkOrderOrganizationTransferRepository;
 import com.pro.ereportbacken.time.UtcTime;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.WorkOrder;
@@ -48,6 +51,7 @@ public class WorkOrderAccessPolicy {
     private final UserAuthorizationCache authorizationCache;
     private final OrganizationHierarchyService hierarchyService;
     private final WorkOrderOrganizationParticipationRepository organizationParticipationRepository;
+    private final WorkOrderOrganizationTransferRepository transfers;
     private final WorkOrderDepartmentParticipationService departmentParticipationService;
 
     public WorkOrderAccessPolicy(UserRepository userRepository,
@@ -56,6 +60,7 @@ public class WorkOrderAccessPolicy {
                                  UserAuthorizationCache authorizationCache,
                                  OrganizationHierarchyService hierarchyService,
                                  WorkOrderOrganizationParticipationRepository organizationParticipationRepository,
+                                 WorkOrderOrganizationTransferRepository transfers,
                                  WorkOrderDepartmentParticipationService departmentParticipationService) {
         this.userRepository = userRepository;
         this.tenantContext = tenantContext;
@@ -63,6 +68,7 @@ public class WorkOrderAccessPolicy {
         this.authorizationCache = authorizationCache;
         this.hierarchyService = hierarchyService;
         this.organizationParticipationRepository = organizationParticipationRepository;
+        this.transfers = transfers;
         this.departmentParticipationService = departmentParticipationService;
     }
 
@@ -178,13 +184,23 @@ public class WorkOrderAccessPolicy {
                 && (g.scope() == DataScope.LEGACY || covers(g.scopeIds(), target)));
     }
 
-    public boolean canDecideTransfer(WorkOrder order, WorkOrderAction action, UUID target) {
+    public boolean canDecideTransfer(WorkOrder order, WorkOrderAction action, WorkOrderOrganizationTransfer transfer) {
         if (action != WorkOrderAction.TRANSFER_ACCEPT && action != WorkOrderAction.TRANSFER_REJECT) return false;
         UserAuthorizationSnapshot actor = currentAuthorizationSnapshot();
         String code = permissionFor(PermissionCatalog.requireWorkOrderEntry(order.type()), action);
         return actor.tenantId().equals(order.getTenantId()) && currentTenantId().equals(order.getTenantId())
-                && (action != WorkOrderAction.TRANSFER_ACCEPT || order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER)
-                && canDecide(actor, actor.activeGrants(code, UtcTime.now()), target);
+                && eligibleDecision(actor, order, action, transfer)
+                && canDecide(actor, actor.activeGrants(code, UtcTime.now()), transfer.getTargetOrgUnitId());
+    }
+
+    private boolean eligibleDecision(UserAuthorizationSnapshot actor, WorkOrder order, WorkOrderAction action,
+                                     WorkOrderOrganizationTransfer transfer) {
+        return transfer.getStatus() == WorkOrderOrganizationTransferStatus.PENDING
+                && order.getTenantId().equals(transfer.getTenantId()) && order.getId().equals(transfer.getWorkOrderId())
+                && !order.lifecycleStatus().isTerminal()
+                && transfer.getRequestedByMembershipId() != null
+                && !actor.membershipId().equals(transfer.getRequestedByMembershipId())
+                && (action == WorkOrderAction.TRANSFER_REJECT || order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER);
     }
 
     /** One dispatch grant must cover both the work order and the proposed target. */
@@ -226,7 +242,7 @@ public class WorkOrderAccessPolicy {
     public boolean canRespondAfterAssignment(WorkOrder order, User candidate, UserAuthorizationSnapshot snapshot) {
         String permission = PermissionCatalog.requireWorkOrderEntry(order.type()).responseSubmitPermission();
         WorkOrderRelationships afterAssignment = new WorkOrderRelationships(
-                isUserReporter(order, snapshot), false, true, false, true);
+                isUserReporter(order, snapshot), false, true, false, true, null);
         return permits(snapshot, candidate, order, WorkOrderAction.SUBMIT_RESPONSE,
                 afterAssignment, permission, false);
     }
@@ -333,6 +349,7 @@ public class WorkOrderAccessPolicy {
             }
         }
         scopedFilter.setIncomingTransferOrgIds(incoming);
+        compileClaimQueue(scopedFilter, snapshot, now, collaboration);
         scopedFilter.setWorkOrderScopes(scoped);
         scopedFilter.setDashboardScopes(null);
         if (requireAtLeastOneGrant && !hasGrant) {
@@ -358,6 +375,34 @@ public class WorkOrderAccessPolicy {
             }
         }
         return scopedFilter;
+    }
+
+    /** 待领取按当前用户可执行的动作筛选，同时仍受查看或导出范围限制。 */
+    private void compileClaimQueue(WorkOrderFilterDTO filter, UserAuthorizationSnapshot actor, LocalDateTime now,
+                                   ScopeRule collaboration) {
+        Map<WorkOrderType, Set<ScopeRule>> claims = new LinkedHashMap<>();
+        filter.setClaimScopes(claims);
+        filter.setClaimCollaboration(null);
+        if (filter.getQueues() == null || actor.orgUnitId() == null || filter.getQueues().stream()
+                .noneMatch(q -> q != null && "CLAIMABLE".equalsIgnoreCase(q.trim()))) return;
+        for (var entry : PermissionCatalog.workOrderEntries()) {
+            for (var grant : actor.activeGrants(entry.claimPermission(), now)) {
+                if (filter.getClaimCollaboration() == null) {
+                    Set<UUID> peers = collaboration != null ? collaboration.ids()
+                            : departmentParticipationService.collaboratingDepartments(currentUserOrThrow());
+                    filter.setClaimCollaboration(new ScopeRule(DataScope.COLLABORATION, peers, actor.orgUnitId()));
+                }
+                ScopeRule rule = switch (grant.scope()) {
+                    case LEGACY -> new ScopeRule(DataScope.ORGANIZATION, Set.of(actor.orgUnitId()), null);
+                    case COLLABORATION -> filter.getClaimCollaboration().ids().isEmpty()
+                            ? null : filter.getClaimCollaboration();
+                    case DEPARTMENT, DEPARTMENT_TREE, SPECIFIED_DEPARTMENTS ->
+                            new ScopeRule(DataScope.RESPONSIBLE_DEPARTMENT, grant.scopeIds(), null);
+                    default -> compileReadScope(grant);
+                };
+                if (rule != null) claims.computeIfAbsent(entry.type(), ignored -> new LinkedHashSet<>()).add(rule);
+            }
+        }
     }
 
     public WorkOrderFilterDTO applyDashboardScope() {
@@ -412,6 +457,9 @@ public class WorkOrderAccessPolicy {
                 ? Set.of()
                 : Set.copyOf(assignmentRepository.findAcceptedWorkOrderIds(
                 tenantId, activeWorkOrderIds, snapshot.membershipId()));
+        Set<UUID> withdrawalIds = rows.stream().filter(w -> withdrawCandidate(w, snapshot))
+                .map(WorkOrder::getId).collect(Collectors.toSet());
+        Set<UUID> handledIds = withdrawalIds.isEmpty() ? Set.of() : transfers.findPreviouslyHandledIds(tenantId, withdrawalIds);
         Map<UUID, Set<String>> actionsByWorkOrderId = new LinkedHashMap<>();
         for (WorkOrder workOrder : rows) {
             if (workOrder.lifecycleStatus().isTerminal()) {
@@ -419,7 +467,7 @@ public class WorkOrderAccessPolicy {
                 continue;
             }
             WorkOrderRelationships relationships = relationships(
-                    workOrder, snapshot, historicalWorkOrderIds.contains(workOrder.getId()));
+                    workOrder, snapshot, historicalWorkOrderIds.contains(workOrder.getId()), handledIds);
             actionsByWorkOrderId.put(
                     workOrder.getId(),
                     allowedActions(workOrder, snapshot, relationships, operator));
@@ -573,10 +621,10 @@ public class WorkOrderAccessPolicy {
             default -> false;
         };
         if (action == WorkOrderAction.TRANSFER_ACCEPT || action == WorkOrderAction.TRANSFER_REJECT) {
-            return order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER && organizationParticipationRepository
-                    .findByTenantIdAndWorkOrderIdAndRelationTypeAndActiveTrueOrderByStartedAtAsc(
-                            order.getTenantId(), order.getId(), WorkOrderOrganizationRelationType.PENDING_TRANSFER_TARGET)
-                    .stream().anyMatch(row -> canDecide(snapshot, sources, row.getOrgUnitId()));
+            return transfers.findAllByTenantIdAndWorkOrderIdAndStatusOrderByRequestedAtAsc(
+                            order.getTenantId(), order.getId(), WorkOrderOrganizationTransferStatus.PENDING)
+                    .stream().anyMatch(row -> eligibleDecision(snapshot, order, action, row)
+                            && canDecide(snapshot, sources, row.getTargetOrgUnitId()));
         }
         if (!read && order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER
                 && action != WorkOrderAction.TRANSFER_CANCEL) return false;
@@ -604,9 +652,12 @@ public class WorkOrderAccessPolicy {
     private boolean meetsActionRequirements(UserAuthorizationSnapshot snapshot, User operator,
                                             WorkOrder order, WorkOrderAction action, WorkOrderRelationships links) {
         return switch (action) {
-            case ACCEPT_ASSIGNMENT, REJECT_ASSIGNMENT -> links.pendingHandler();
+            case ACCEPT_ASSIGNMENT -> links.pendingHandler() && snapshot.orgUnitId() != null
+                    && snapshot.orgUnitId().equals(order.getOwnerOrgId())
+                    && snapshot.orgUnitId().equals(order.getPendingAssignment().getResponsibleOrgId());
+            case REJECT_ASSIGNMENT -> links.pendingHandler();
             case SUBMIT_RESPONSE, HOLD, RESUME -> links.currentHandler();
-            case WITHDRAW -> links.reporter();
+            case WITHDRAW -> withdrawCandidate(order, snapshot) && !previouslyHandled(order, links);
             case SELF_APPROVE_VERIFICATION, SELF_REJECT_VERIFICATION ->
                     organizationAccessible(snapshot, order.getOwnerOrgId()) && links.responseSubmitter();
             case CLAIM -> Objects.equals(snapshot.orgUnitId(), order.getOwnerOrgId()) && operator != null
@@ -694,16 +745,29 @@ public class WorkOrderAccessPolicy {
                 && Objects.equals(workOrder.getCurrentAssignment().getAssignee().getId(), snapshot.membershipId());
     }
 
+    private boolean previouslyHandled(WorkOrder order, WorkOrderRelationships links) {
+        // 列表按页查询一次，详情和写命令使用当前工单历史。
+        if (links.handledIds() != null) return links.handledIds().contains(order.getId());
+        return !transfers.findPreviouslyHandledIds(order.getTenantId(), Set.of(order.getId())).isEmpty();
+    }
+
+    private boolean withdrawCandidate(WorkOrder order, UserAuthorizationSnapshot actor) {
+        return order.lifecycleStatus() == WorkOrderStatus.SUBMITTED && order.getAcceptedAt() == null
+                && order.getCurrentAssignment() == null && isUserReporter(order, actor)
+                && order.getOwnerOrgId() != null && order.getOwnerOrgId().equals(order.getReportingOrgId())
+                && order.getOwnerOrgId().equals(actor.orgUnitId());
+    }
+
     private WorkOrderRelationships relationships(WorkOrder workOrder, UserAuthorizationSnapshot snapshot) {
         boolean historicalHandler = assignmentRepository
                 .existsByTenantIdAndWorkOrderIdAndAssigneeIdAndAcceptedAtIsNotNull(
                         workOrder.getTenantId(), workOrder.getId(), snapshot.membershipId());
-        return relationships(workOrder, snapshot, historicalHandler);
+        return relationships(workOrder, snapshot, historicalHandler, null);
     }
 
     private WorkOrderRelationships relationships(WorkOrder workOrder,
                                                  UserAuthorizationSnapshot snapshot,
-                                                 boolean historicalHandler) {
+                                                 boolean historicalHandler, Set<UUID> handledIds) {
         boolean pendingHandler = workOrder.getPendingAssignment() != null
                 && workOrder.getPendingAssignment().isPending()
                 && Objects.equals(workOrder.getPendingAssignment().getAssignee().getId(), snapshot.membershipId());
@@ -716,7 +780,7 @@ public class WorkOrderAccessPolicy {
                 pendingHandler,
                 currentHandler,
                 responseSubmitter,
-                pendingHandler || currentHandler || historicalHandler
+                pendingHandler || currentHandler || historicalHandler, handledIds
         );
     }
 
@@ -790,7 +854,8 @@ public class WorkOrderAccessPolicy {
             boolean pendingHandler,
             boolean currentHandler,
             boolean responseSubmitter,
-            boolean participant
+            boolean participant,
+            Set<UUID> handledIds
     ) {
     }
 }

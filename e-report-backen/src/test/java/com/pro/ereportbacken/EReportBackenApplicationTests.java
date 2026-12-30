@@ -3,6 +3,9 @@ package com.pro.ereportbacken;
 import java.util.UUID;
 
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO;
+import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO.ScopeRule;
+import com.pro.ereportbacken.security.DataScope;
+import java.util.Map;
 import com.pro.ereportbacken.model.pojo.AppConfig;
 import com.pro.ereportbacken.model.pojo.AppEdition;
 import com.pro.ereportbacken.model.pojo.AppPlatform;
@@ -348,6 +351,8 @@ class EReportBackenApplicationTests {
         ownClosedFault.transitionTo(WorkOrderStatus.PENDING_VERIFICATION);
         ownClosedFault.transitionTo(WorkOrderStatus.CLOSED);
         WorkOrder claimableBoxDoorOpen = testWorkOrder(marker, WorkOrderType.BOX_DOOR_OPEN, otherReporter);
+        WorkOrder visibleOnly = workOrderRepository.saveAndFlush(
+                testWorkOrder(marker, WorkOrderType.NETWORK_FAULT, otherReporter));
         WorkOrder filteredDamagedBox = testWorkOrder(marker, WorkOrderType.DAMAGED_BOX_REPLACEMENT, otherReporter);
         filteredDamagedBox.transitionTo(WorkOrderStatus.IN_PROGRESS);
         ownClosedFault = workOrderRepository.saveAndFlush(ownClosedFault);
@@ -362,6 +367,11 @@ class EReportBackenApplicationTests {
         filter.setAccessMembershipId(currentUser.getId());
         filter.setTenantWideReporterTypes(Set.of(WorkOrderType.NETWORK_FAULT));
         filter.setTenantWideClaimableTypes(Set.of(WorkOrderType.BOX_DOOR_OPEN));
+        // 看得见两类工单，只能领取本组织箱门未关工单。本人已闭环的网络故障仍由「我提交的」命中。
+        filter.setAccessibleReportTypes(Set.of(WorkOrderType.NETWORK_FAULT));
+        filter.setClaimCollaboration(new ScopeRule(DataScope.COLLABORATION, Set.of(), currentUser.getOrgUnitId()));
+        filter.setClaimScopes(Map.of(WorkOrderType.BOX_DOOR_OPEN, Set.of(
+                new ScopeRule(DataScope.ORGANIZATION, Set.of(currentUser.getOrgUnitId()), null))));
 
         var result = workOrderRepository.findAll(
                 WorkOrderSpecification.getWorkOrdersByCriteria(filter),
@@ -371,7 +381,7 @@ class EReportBackenApplicationTests {
         assertThat(result.getContent())
                 .extracting(WorkOrder::getId)
                 .containsExactlyInAnyOrder(ownClosedFault.getId(), claimableBoxDoorOpen.getId())
-                .doesNotContain(filteredDamagedBox.getId());
+                .doesNotContain(filteredDamagedBox.getId(), visibleOnly.getId());
     }
 
     private WorkOrder testWorkOrder(String marker, WorkOrderType type, User reporter) {

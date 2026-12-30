@@ -21,6 +21,17 @@ public interface WorkOrderOrganizationTransferRepository
     List<WorkOrderOrganizationTransfer> findByTenantIdAndWorkOrderIdOrderByRequestedAtDesc(
             UUID tenantId, UUID workOrderId);
 
+    /** 列表批量排除已处理或成功调拨过的工单，包括调回原组织的工单。 */
+    @Query("""
+            SELECT w.id FROM WorkOrder w WHERE w.tenantId = :tenant AND w.id IN :ids
+              AND (EXISTS (SELECT t.id FROM WorkOrderOrganizationTransfer t
+                           WHERE t.tenantId = w.tenantId AND t.workOrderId = w.id
+                             AND t.status = com.pro.ereportbacken.model.pojo.WorkOrderOrganizationTransferStatus.ACCEPTED)
+                OR EXISTS (SELECT a.id FROM WorkOrderAssignment a
+                           WHERE a.tenantId = w.tenantId AND a.workOrder.id = w.id AND a.acceptedAt IS NOT NULL))
+            """)
+    java.util.Set<UUID> findPreviouslyHandledIds(@Param("tenant") UUID tenant, @Param("ids") java.util.Set<UUID> ids);
+
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("""
             SELECT transfer FROM WorkOrderOrganizationTransfer transfer

@@ -79,6 +79,7 @@ class WorkOrderExportAccessPolicyTests {
                 mock(UserRepository.class), mock(TenantContext.class),
                 mock(WorkOrderAssignmentRepository.class), mock(UserAuthorizationCache.class), hierarchyService,
                 mock(WorkOrderOrganizationParticipationRepository.class),
+                mock(com.pro.ereportbacken.repository.WorkOrderOrganizationTransferRepository.class),
                 mock(WorkOrderDepartmentParticipationService.class));
     }
 

@@ -108,7 +108,7 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
         <Stack spacing={1.25}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { sm: 'center' } }}>
                 <Box>
-                    <Typography variant="body2" color="text.secondary">跨组织调拨由管理员确认。接收后工单转入目标组织待领取，驳回或撤销后恢复原状态和处理人。</Typography>
+                    <Typography variant="body2" color="text.secondary">发起人只能撤销申请。接收或驳回须由另一名有目标组织权限的管理员确认。接收后工单转入目标组织待领取，驳回或撤销后恢复原状态和处理人。</Typography>
                 </Box>
                 {canCreate ? <Button variant="outlined" startIcon={<SwapHorizIcon />} onClick={openCreate}>发起调拨</Button> : null}
             </Stack>
@@ -145,7 +145,7 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
                         {error ? <Alert severity="error">{error}</Alert> : null}
                         {dialog?.type === 'CREATE' ? (
                             <>
-                                <Alert severity="warning">目标组织管理员接收后，当前处理责任会被撤销，工单回到目标组织待领取状态。</Alert>
+                                <Alert severity="warning">提交后暂停处理，须由另一名有目标组织权限的管理员接收或驳回。接收后解除原处理关系，工单进入目标组织待领取队列。</Alert>
                                 <FormControl fullWidth required>
                                     <InputLabel>目标组织</InputLabel>
                                     <Select label="目标组织" value={targetOrgUnitId} onChange={event => setTargetOrgUnitId(event.target.value)}>

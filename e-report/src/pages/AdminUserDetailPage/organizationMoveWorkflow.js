@@ -2,7 +2,7 @@ export const ORGANIZATION_MOVE_STRATEGIES = [
     {
         value: 'REVOKE_ALL',
         label: '撤销全部可撤销授权',
-        description: '撤销可撤销的直接授权、岗位、委派及其下游任职。系统基线授权由系统继续维护。',
+        description: '撤销全部可撤销的直接授权（含因上游失效而暂停的授权）、岗位、委派及其下游任职。系统基线授权由系统继续维护。',
     },
     {
         value: 'KEEP',

@@ -81,6 +81,18 @@ class WorkOrderOrganizationTransferIntegrationTests {
     @Autowired
     private DefaultTenantService defaultTenantService;
 
+    @Autowired
+    private WorkOrderService orders;
+
+    @Autowired
+    private SystemGrantProvisioningService grants;
+
+    @Autowired
+    private OrganizationHierarchyService hierarchy;
+
+    @Autowired
+    private UserAuthorizationCache snapshots;
+
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
@@ -131,7 +143,7 @@ class WorkOrderOrganizationTransferIntegrationTests {
         assertThat(moved.getOwnerOrgId()).isEqualTo(targetOperator.getOrgUnitId());
         assertThat(moved.getResponsibleOrgId()).isEqualTo(targetOperator.getOrgUnitId());
         assertThat(moved.getResponsibleDepartmentId()).isNull();
-        assertThat(inQueue(moved, "CLAIMABLE")).isTrue();
+        assertThat(inQueue(moved, "CLAIMABLE")).isFalse(); // 仅有调拨权限，不能个人领取
         assertThat(inQueue(moved, "INCOMING_TRANSFER")).isFalse();
         assertThat(moved.getCurrentAssignment()).isNull();
         assertThat(moved.lifecycleStatus()).isEqualTo(WorkOrderStatus.SUBMITTED);
@@ -148,6 +160,7 @@ class WorkOrderOrganizationTransferIntegrationTests {
                 });
 
         authenticate(targetOperator, false, permission(moved.type()).viewPermission(), permission(moved.type()).claimPermission());
+        assertThat(inQueue(moved, "CLAIMABLE")).isTrue();
         assertThat(accessPolicy.allowedActions(moved)).contains("CLAIM").doesNotContain("TRANSFER_CREATE", "ASSIGN");
         var claimed = lifecycle.claim(moved.getId(), moved.getVersion());
         assertThat(claimed.lifecycleStatus()).isEqualTo(WorkOrderStatus.IN_PROGRESS);
@@ -319,6 +332,214 @@ class WorkOrderOrganizationTransferIntegrationTests {
         assertThat(order.getCurrentAssignment()).isEqualTo(handler);
     }
 
+    @Test
+    void acceptedTransferShouldLeaveSourceWithHistoryOnly() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        var handler = assignment(order, src);
+        order.setCurrentAssignment(handler);
+        order.transitionTo(WorkOrderStatus.IN_PROGRESS);
+        order.setAcceptedAt(handler.getAcceptedAt());
+        workOrderRepository.saveAndFlush(order);
+        var entry = permission(order.type());
+        String[] perms = entry.transferCoordinatorPermissions().toArray(String[]::new);
+        authenticateAdmin(src, perms);
+        var transfer = transferService.request(order.getId(), new WorkOrderTransferCreateRequestDTO(
+                dst.getOrgUnitId(), order.getVersion(), "测试"));
+        authenticateAdmin(dst, perms);
+        transferService.accept(order.getId(), transfer.id(), new WorkOrderTransferDecisionRequestDTO(
+                order.getVersion(), "测试接收"));
+        authenticateAdmin(src, perms);
+        assertThat(inQueue(order, "CLAIMABLE")).isFalse();
+        assertThat(accessPolicy.allowedActions(order)).isEmpty();
+        authenticate(src, false, entry.viewPermission(), entry.withdrawPermission());
+        assertThat(accessPolicy.allowedActions(order)).doesNotContain("WITHDRAW");
+        assertThat(accessPolicy.allowedActionsByWorkOrderId(List.of(order)).get(order.getId())).doesNotContain("WITHDRAW");
+        var cmd = new com.pro.ereportbacken.model.dto.ReasonedWorkOrderCommandDTO();
+        cmd.setExpectedVersion(order.getVersion());
+        cmd.setReason("归属切换后原提单人撤回校验");
+        assertThatThrownBy(() -> lifecycle.cancel(order.getId(), cmd)).isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
+    void heldTransferPreservesUsedHoldBudget() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        var handler = assignment(order, src);
+        order.setCurrentAssignment(handler);
+        order.transitionTo(WorkOrderStatus.IN_PROGRESS);
+        order.transitionTo(WorkOrderStatus.ON_HOLD);
+        order.setSlaPausedAt(LocalDateTime.now().minusMinutes(5));
+        order.setTotalHoldSeconds(10L);
+        workOrderRepository.saveAndFlush(order);
+        String[] perms = permission(order.type()).transferCoordinatorPermissions().toArray(String[]::new);
+        authenticateAdmin(src, perms);
+        var transfer = transferService.request(order.getId(), new WorkOrderTransferCreateRequestDTO(
+                dst.getOrgUnitId(), order.getVersion(), "测试"));
+        authenticateAdmin(dst, perms);
+        transferService.accept(order.getId(), transfer.id(), new WorkOrderTransferDecisionRequestDTO(
+                order.getVersion(), "测试接收"));
+        assertThat(order.getSlaPausedAt()).isNull();
+        assertThat(order.getTotalHoldSeconds()).isGreaterThanOrEqualTo(310L);
+    }
+
+    @Test
+    void authorizedParentDecisionSeparation() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        var entry = permission(order.type());
+        var root = defaultTenantService.requireRootOrgUnit(tenant);
+        var city = new User();
+        city.setUsername("reviewcity");
+        city.setPhone("13000000999");
+        city.setName("审计市管理员");
+        city.setTenantId(tenant);
+        city.setOrgUnitId(root.getId());
+        city.setPassword("test");
+        city = userRepository.saveAndFlush(city);
+        authenticate(city, true, entry.transferCoordinatorPermissions().toArray(String[]::new));
+        var transfer = transferService.request(order.getId(), new WorkOrderTransferCreateRequestDTO(
+                dst.getOrgUnitId(), order.getVersion(), "市管理员申请"));
+        assertThat(transfer.allowedActions()).containsExactly("CANCEL");
+        assertThat(inQueue(order, "CLAIMABLE")).isFalse();
+        assertThat(inQueue(order, "INCOMING_TRANSFER")).isFalse();
+        assertThat(transferService.history(order.getId()).getFirst().allowedActions()).containsExactly("CANCEL");
+        assertThat(accessPolicy.hasActionAccess(order, WorkOrderAction.TRANSFER_ACCEPT)).isFalse();
+        assertThat(accessPolicy.hasActionAccess(order, WorkOrderAction.TRANSFER_REJECT)).isFalse();
+        var decision = new WorkOrderTransferDecisionRequestDTO(order.getVersion(), "自行确认");
+        assertThatThrownBy(() -> transferService.accept(order.getId(), transfer.id(), decision))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThatThrownBy(() -> transferService.reject(order.getId(), transfer.id(), decision))
+                .isInstanceOf(AccessDeniedException.class);
+        authenticateAdmin(dst, entry.transferCoordinatorPermissions().toArray(String[]::new));
+        assertThat(inQueue(order, "INCOMING_TRANSFER")).isTrue();
+        assertThat(transferService.accept(order.getId(), transfer.id(), decision).status()).isEqualTo("ACCEPTED");
+    }
+
+    @Test
+    void legacyPendingAssignmentMustNotSubstituteForOrganizationAcceptance() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        grants.applyTemplateBaseline(dst, "PROFILE_NETWORK_FAULT_WORKER", "测试处理人");
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        WorkOrderAssignment a = new WorkOrderAssignment();
+        a.setWorkOrder(order);
+        a.setAssignedBy(src);
+        a.setTenantId(tenant);
+        a.setAssignee(dst);
+        a.setResponsibleOrgId(dst.getOrgUnitId());
+        a.setAssignedAt(LocalDateTime.now());
+        a.setAssignmentType(AssignmentType.ASSIGN);
+        a.setState(AssignmentState.PENDING_ACCEPTANCE);
+        a.setActiveSlot(AssignmentSlot.PENDING);
+        assignmentRepository.saveAndFlush(a);
+        order.setPendingAssignment(a);
+        workOrderRepository.saveAndFlush(order);
+        baseline(dst);
+        var cmd = new com.pro.ereportbacken.model.dto.AssignmentDecisionRequestDTO();
+        cmd.setExpectedVersion(order.getVersion());
+        assertThat(accessPolicy.allowedActions(order)).doesNotContain("ACCEPT_ASSIGNMENT").contains("REJECT_ASSIGNMENT");
+        assertThatThrownBy(() -> lifecycle.acceptAssignment(order.getId(), a.getId(), cmd))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(a.isPending()).isTrue();
+        cmd.setReason("跨组织旧派单退回");
+        lifecycle.rejectAssignment(order.getId(), a.getId(), cmd);
+        assertThat(order.getPendingAssignment()).isNull();
+        assertThat(a.getState()).isEqualTo(AssignmentState.REJECTED);
+    }
+
+    @Test
+    void transferHistoryFollowsHistoryPermission() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        var entry = permission(order.type());
+        authenticateAdmin(src, entry.transferCoordinatorPermissions().toArray(String[]::new));
+        var request = transferService.request(order.getId(), new WorkOrderTransferCreateRequestDTO(
+                dst.getOrgUnitId(), order.getVersion(), "测试原因"));
+        authenticateAdmin(dst, entry.transferCoordinatorPermissions().toArray(String[]::new));
+        transferService.reject(order.getId(), request.id(), new WorkOrderTransferDecisionRequestDTO(
+                order.getVersion(), "测试意见"));
+        authenticate(src, false, entry.viewPermission(), entry.exportPermission());
+        assertThat(accessPolicy.allowedViews(order)).containsExactly("DETAIL");
+        assertThatThrownBy(() -> transferService.history(order.getId())).isInstanceOf(AccessDeniedException.class);
+        assertThat(orders.getWorkOrderById(order.getId()).getOrganizationParticipations()).isEmpty();
+        authenticate(src, false, entry.viewPermission(), entry.historyPermission());
+        var visible = transferService.history(order.getId()).getFirst();
+        assertThat(visible.decisionComment()).isEqualTo("测试意见");
+        assertThat(visible.requestedByMembershipId()).isNull();
+        assertThat(visible.decidedByMembershipId()).isNull();
+        authenticate(src, false, entry.viewPermission(), entry.historyPermission(), entry.auditPermission());
+        assertThat(transferService.history(order.getId()).getFirst().decidedByMembershipId()).isEqualTo(dst.getId());
+    }
+
+    @Test
+    void baselineAdminTransferRoundTrip() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        grants.applyTemplateBaseline(src, "COUNTY_ADMINISTRATOR", "测试县管理员");
+        grants.applyTemplateBaseline(dst, "COUNTY_ADMINISTRATOR", "测试县管理员");
+        baseline(src);
+        var transfer = transferService.request(order.getId(), new WorkOrderTransferCreateRequestDTO(
+                dst.getOrgUnitId(), order.getVersion(), "基线管理员"));
+        baseline(dst);
+        assertThat(inQueue(order, "INCOMING_TRANSFER")).isTrue();
+        transferService.accept(order.getId(), transfer.id(), new WorkOrderTransferDecisionRequestDTO(
+                order.getVersion(), "基线管理员接收"));
+        assertThat(order.getOwnerOrgId()).isEqualTo(dst.getOrgUnitId());
+    }
+
+    @Test
+    void transferBackWithoutAnIndividualClaimDoesNotRestoreWithdrawal() {
+        var tenant = defaultTenantService.requireDefaultTenant().getId();
+        var src = userRepository.findByTenantIdAndUsername(tenant, "nanjing").orElseThrow();
+        var dst = userRepository.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        var order = workOrder(src);
+        participationService.recordSubmitted(order, src.getId());
+        var entry = permission(order.type());
+        String[] perms = entry.transferCoordinatorPermissions().toArray(String[]::new);
+        authenticate(src, false, entry.withdrawPermission());
+        assertThat(accessPolicy.allowedActions(order)).contains("WITHDRAW");
+        authenticateAdmin(src, perms);
+        for (User receiver : List.of(dst, src)) {
+            var pending = transferService.request(order.getId(), new WorkOrderTransferCreateRequestDTO(
+                    receiver.getOrgUnitId(), order.getVersion(), "跨县调拨"));
+            authenticateAdmin(receiver, perms);
+            transferService.accept(order.getId(), pending.id(), new WorkOrderTransferDecisionRequestDTO(
+                    order.getVersion(), "接收"));
+        }
+        assertThat(order.getOwnerOrgId()).isEqualTo(src.getOrgUnitId());
+        assertThat(order.getAcceptedAt()).isNull();
+        authenticate(src, false, entry.withdrawPermission(), entry.viewPermission());
+        assertThat(accessPolicy.allowedActions(order)).doesNotContain("WITHDRAW");
+        assertThat(accessPolicy.allowedActionsByWorkOrderId(List.of(order)).get(order.getId())).doesNotContain("WITHDRAW");
+    }
+
+    private void baseline(User user) {
+        var snapshot = snapshots.snapshot(user);
+        TenantUserDetails principal = new TenantUserDetails(
+                user.getId(), user.getTenantId(), user.getOrgUnitId(), user.getAuthorizationVersion(),
+                user.getUsername(), user.getPassword(), true, List.of(), snapshot);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(principal, "", principal.getAuthorities()));
+    }
+
     private boolean inQueue(WorkOrder order, String queue) {
         var filter = new WorkOrderFilterDTO();
         filter.setQueues(Set.of(queue));
@@ -373,7 +594,8 @@ class WorkOrderOrganizationTransferIntegrationTests {
                 .map(permission -> new UserAuthorizationSnapshot.EffectivePermissionGrant(
                         UUID.nameUUIDFromBytes(permission.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
                         permission, false, null, null,
-                        admin ? DataScope.ORGANIZATION : DataScope.LEGACY, Set.of(user.getOrgUnitId()),
+                        admin ? DataScope.ORGANIZATION_TREE : DataScope.LEGACY,
+                        hierarchy.descendantIds(user.getTenantId(), user.getOrgUnitId()),
                         admin ? UserAuthorizationSnapshot.Origin.COMPANY_ADMINISTRATOR : UserAuthorizationSnapshot.Origin.OTHER))
                 .toList();
         UserAuthorizationSnapshot snapshot = new UserAuthorizationSnapshot(

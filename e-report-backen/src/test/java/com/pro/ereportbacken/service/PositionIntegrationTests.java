@@ -368,6 +368,36 @@ class PositionIntegrationTests {
                 });
     }
 
+
+    @Test
+    void allRevocablePermissionsStayRevokedAfterMove() {
+        var lower = countyUnder(tenants.requireRootOrgUnit(tenant));
+        clearDirectory();
+        try {
+            grant(admin, USER_MANAGE_ORGANIZATION_MOVE, true);
+            var first = user();
+            var pass = chains.issueRootGrant(tenant, first.getId(), NETWORK_FAULT_VIEW, true, GrantIssuerType.MIGRATION, null, "基线");
+            var link = chains.issueChildGrant(tenant, first.getId(), manager.getId(), NETWORK_FAULT_VIEW, null, null, true, "上游");
+            var leaf = chains.issueChildGrant(tenant, manager.getId(), employee.getId(), NETWORK_FAULT_VIEW, null, null, false, "下游");
+            chains.revoke(tenant, pass.getId(), admin.getId(), "上游失效");
+            assertThat(leaf.getStatus()).isEqualTo(PermissionGrantStatus.SUSPENDED_UPSTREAM);
+            login(admin);
+            var remove = new com.pro.ereportbacken.model.dto.UserOrganizationMovePreviewRequestDTO(lower.getId(),
+                    UserOrganizationMoveStrategy.REVOKE_ALL, employee.getAuthorizationVersion());
+            var preview = movePreview.preview(employee.getId(), remove).authorization();
+            assertThat(preview.afterActiveGrantCount()).isEqualTo(preview.beforeActiveGrantCount());
+            assertThat(preview.changes()).hasSize(1);
+            userService.moveOrganization(employee.getId(), remove);
+            assertThat(leaf.getStatus()).isEqualTo(PermissionGrantStatus.REVOKED);
+            var source = chains.effectiveGrants(tenant, admin.getId(), UtcTime.now()).stream()
+                    .filter(g -> g.getPermissionId().equals(leaf.getPermissionId())).findFirst().orElseThrow();
+            chains.reattachSubtree(tenant, link.getId(), source.getId(), admin.getId(), "上游恢复");
+            assertThat(leaf.getStatus()).isEqualTo(PermissionGrantStatus.REVOKED);
+        } finally {
+            clearDirectory();
+        }
+    }
+
     private OrgUnit countyUnder(OrgUnit parent) {
         var county = new OrgUnit();
         county.setTenantId(tenant);

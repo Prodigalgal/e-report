@@ -452,6 +452,19 @@ public class WorkOrderSpecification {
         return criteriaBuilder.or(queuePredicates.toArray(new Predicate[0]));
     }
 
+    private static Predicate claimableByOperator(Root<WorkOrder> root, CriteriaQuery<?> query,
+                                                 CriteriaBuilder cb, WorkOrderFilterDTO filter) {
+        ScopeRule peers = filter.getClaimCollaboration();
+        if (peers == null || filter.getClaimScopes() == null || filter.getClaimScopes().isEmpty())
+            return cb.disjunction();
+        List<Predicate> permitted = new ArrayList<>();
+        filter.getClaimScopes().forEach((type, scopes) -> permitted.add(cb.and(
+                cb.equal(root.get("reportType"), type), scopePredicate(root, query, cb, filter, scopes))));
+        return cb.and(buildClaimablePredicate(root, query, cb),
+                scopePredicate(root, query, cb, filter, java.util.Set.of(peers)),
+                cb.or(permitted.toArray(Predicate[]::new)));
+    }
+
     private static Predicate incomingTransfers(Root<WorkOrder> root, CriteriaQuery<?> query,
                                                CriteriaBuilder cb, WorkOrderFilterDTO filter) {
         if (filter.getIncomingTransferOrgIds() == null || filter.getIncomingTransferOrgIds().isEmpty())
@@ -467,6 +480,7 @@ public class WorkOrderSpecification {
                 cb.equal(transfer.get("tenantId"), filter.getTenantId()),
                 cb.equal(transfer.get("workOrderId"), root.get("id")),
                 cb.equal(transfer.get("status"), WorkOrderOrganizationTransferStatus.PENDING),
+                cb.notEqual(transfer.get("requestedByMembershipId"), filter.getAccessMembershipId()),
                 cb.or(targets.toArray(Predicate[]::new)));
         return cb.and(cb.equal(root.get("statusCode"), WorkOrderStatus.PENDING_TRANSFER.getCode()), cb.exists(pending));
     }
@@ -480,7 +494,7 @@ public class WorkOrderSpecification {
         UUID membershipId = filterDTO.getAccessMembershipId();
         return switch (queue) {
             case "INCOMING_TRANSFER" -> incomingTransfers(root, query, criteriaBuilder, filterDTO);
-            case "CLAIMABLE" -> criteriaBuilder.or(buildClaimablePredicate(root, query, criteriaBuilder),
+            case "CLAIMABLE" -> criteriaBuilder.or(claimableByOperator(root, query, criteriaBuilder, filterDTO),
                     incomingTransfers(root, query, criteriaBuilder, filterDTO));
             case "ASSIGNED_TO_ME" -> membershipId == null ? criteriaBuilder.disjunction() : criteriaBuilder.and(
                     criteriaBuilder.notEqual(root.get("statusCode"), WorkOrderStatus.PENDING_TRANSFER.getCode()),

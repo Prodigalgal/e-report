@@ -99,8 +99,8 @@ android {
         applicationId 'com.mnnu.ereport'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 5016000
-        versionName "6.16.0"
+        versionCode 5016001
+        versionName "6.16.1"
 
         buildConfigField "String", "REACT_NATIVE_RELEASE_LEVEL", "\"${findProperty('reactNativeReleaseLevel') ?: 'stable'}\""
         manifestPlaceholders["AMAP_LOCATION_API_KEY"] = amapLocationApiKey

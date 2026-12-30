@@ -35,7 +35,8 @@ public class UserOrganizationMoveAuthorizationPlanner {
             return new Plan(authorization, List.of(), impact);
         }
         List<AuthorizationOperationRequestDTO> operations = authorization.grants().stream()
-                .filter(grant -> grant.status() == PermissionGrantStatus.ACTIVE)
+                .filter(grant -> grant.status() == PermissionGrantStatus.ACTIVE
+                        || grant.status() == PermissionGrantStatus.SUSPENDED_UPSTREAM)
                 .filter(grant -> strategy == UserOrganizationMoveStrategy.REVOKE_ALL)
                 .filter(grant -> !isSystemManaged(grant.issuerType()))
                 .map(grant -> new AuthorizationOperationRequestDTO(

@@ -42,6 +42,10 @@ public class WorkOrderFilterDTO {
     @JsonIgnore
     private Map<WorkOrderType, Set<UUID>> incomingTransferOrgIds;
     @JsonIgnore
+    private Map<WorkOrderType, Set<ScopeRule>> claimScopes;
+    @JsonIgnore
+    private ScopeRule claimCollaboration;
+    @JsonIgnore
     private Set<ScopeRule> dashboardScopes;
 
     public record ScopeRule(DataScope scope, Set<UUID> ids, UUID collaborationOrgId) {

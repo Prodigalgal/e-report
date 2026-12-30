@@ -133,8 +133,8 @@ public class WorkOrderOrganizationTransferService {
                 || workOrder.lifecycleStatus() != WorkOrderStatus.PENDING_TRANSFER) {
             throw new IllegalStateException("工单已在移交申请后发生变化，请撤销后重新发起。");
         }
-        if (!accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_ACCEPT, transfer.getTargetOrgUnitId())) {
-            throw new AccessDeniedException("只有具备目标组织管理权限的管理员可以处理调拨。");
+        if (!accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_ACCEPT, transfer)) {
+            throw new AccessDeniedException("调拨须由发起人以外的目标组织授权管理员处理。");
         }
         User operator = accessPolicy.currentUserOrThrow();
         OrgUnit target = requireActiveOrganization(workOrder.getTenantId(), transfer.getTargetOrgUnitId());
@@ -148,6 +148,7 @@ public class WorkOrderOrganizationTransferService {
         departmentParticipationService.changeResponsibleDepartment(
                 workOrder, null, operator.getId(), "跨组织完整移交");
         workOrder.transitionTo(WorkOrderStatus.SUBMITTED);
+        slaService.resume(workOrder, transferredAt);
         slaService.startClaim(workOrder, transferredAt);
         WorkOrder saved = workOrderRepository.saveAndFlush(workOrder);
         organizationParticipationService.transferOwnership(
@@ -166,8 +167,8 @@ public class WorkOrderOrganizationTransferService {
         requireNonTerminal(workOrder);
         WorkOrderOrganizationTransfer transfer = pendingTransfer(workOrder, transferId);
         requireVersion(workOrder, request.expectedWorkOrderVersion());
-        if (!accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_REJECT, transfer.getTargetOrgUnitId())) {
-            throw new AccessDeniedException("只有具备目标组织管理权限的管理员可以处理调拨。");
+        if (!accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_REJECT, transfer)) {
+            throw new AccessDeniedException("调拨须由发起人以外的目标组织授权管理员处理。");
         }
         User operator = accessPolicy.currentUserOrThrow();
         String previous = restoreStatus(workOrder, transfer);
@@ -202,9 +203,11 @@ public class WorkOrderOrganizationTransferService {
                         accessPolicy.currentTenantId(), workOrderId)
                 .orElseThrow(() -> new EntityNotFoundException("工单不存在：" + workOrderId));
         accessPolicy.requireReadAccess(workOrder);
+        accessPolicy.requireHistoryAccess(workOrder);
+        boolean audit = accessPolicy.hasAuditAccess(workOrder);
         return transferRepository.findByTenantIdAndWorkOrderIdOrderByRequestedAtDesc(
                         workOrder.getTenantId(), workOrderId).stream()
-                .map(transfer -> toDTO(transfer, workOrder))
+                .map(transfer -> toDTO(transfer, workOrder, audit))
                 .toList();
     }
 
@@ -368,21 +371,25 @@ public class WorkOrderOrganizationTransferService {
 
     private WorkOrderTransferDTO toDTO(
             WorkOrderOrganizationTransfer transfer, WorkOrder workOrder) {
+        return toDTO(transfer, workOrder, accessPolicy.hasAuditAccess(workOrder));
+    }
+
+    private WorkOrderTransferDTO toDTO(WorkOrderOrganizationTransfer transfer, WorkOrder workOrder, boolean audit) {
         Map<UUID, String> names = hierarchyService.namesById(
                 transfer.getTenantId(), Set.of(transfer.getSourceOrgUnitId(), transfer.getTargetOrgUnitId()));
         Set<String> actions = new LinkedHashSet<>();
         if (transfer.getStatus() == WorkOrderOrganizationTransferStatus.PENDING
                 && !workOrder.lifecycleStatus().isTerminal()) {
             if (accessPolicy.hasActionAccess(workOrder, WorkOrderAction.TRANSFER_CANCEL)) actions.add("CANCEL");
-            if (accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_ACCEPT, transfer.getTargetOrgUnitId())) actions.add("ACCEPT");
-            if (accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_REJECT, transfer.getTargetOrgUnitId())) actions.add("REJECT");
+            if (accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_ACCEPT, transfer)) actions.add("ACCEPT");
+            if (accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_REJECT, transfer)) actions.add("REJECT");
         }
         return new WorkOrderTransferDTO(
                 transfer.getId(), transfer.getWorkOrderId(), transfer.getSourceOrgUnitId(),
                 names.get(transfer.getSourceOrgUnitId()), transfer.getTargetOrgUnitId(),
                 names.get(transfer.getTargetOrgUnitId()), transfer.getStatus().name(),
-                transfer.getExpectedWorkOrderVersion(), transfer.getRequestedByMembershipId(),
-                transfer.getRequestedAt(), transfer.getRequestReason(), transfer.getDecidedByMembershipId(),
+                transfer.getExpectedWorkOrderVersion(), audit ? transfer.getRequestedByMembershipId() : null,
+                transfer.getRequestedAt(), transfer.getRequestReason(), audit ? transfer.getDecidedByMembershipId() : null,
                 transfer.getDecidedAt(), transfer.getDecisionComment(), actions);
     }
 

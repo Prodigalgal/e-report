@@ -619,25 +619,30 @@ public class WorkOrderService {
         response.setOwnerOrgId(workOrder.getOwnerOrgId());
         response.setReportingDepartmentId(workOrder.getReportingDepartmentId());
         response.setResponsibleDepartmentId(workOrder.getResponsibleDepartmentId());
-        response.setDepartmentParticipations(departmentParticipationService
-                .history(workOrder.getTenantId(), workOrder.getId()).stream()
-                .map(participation -> new WorkOrderDepartmentParticipationDTO(
-                        participation.getId(), participation.getDepartmentId(),
-                        participation.getDepartmentNameSnapshot(), participation.getRelationType().name(),
-                        Boolean.TRUE.equals(participation.getActive()), participation.getStartedAt(),
-                        participation.getEndedAt(), participation.getReason()))
-                .toList());
-        response.setOrganizationParticipations(organizationParticipationService
-                .history(workOrder.getTenantId(), workOrder.getId()).stream()
-                .map(participation -> new WorkOrderOrganizationParticipationDTO(
-                        participation.getId(), participation.getOrgUnitId(),
-                        participation.getOrganizationNameSnapshot(), participation.getRelationType().name(),
-                        Boolean.TRUE.equals(participation.getActive()), participation.getStartedAt(),
-                        participation.getEndedAt(), participation.getReason()))
-                .toList());
+        response.setAllowedViews(workOrderAccessPolicy.allowedViews(workOrder));
+        if (response.getAllowedViews().contains("HISTORY")) {
+            response.setDepartmentParticipations(departmentParticipationService
+                    .history(workOrder.getTenantId(), workOrder.getId()).stream()
+                    .map(participation -> new WorkOrderDepartmentParticipationDTO(
+                            participation.getId(), participation.getDepartmentId(),
+                            participation.getDepartmentNameSnapshot(), participation.getRelationType().name(),
+                            Boolean.TRUE.equals(participation.getActive()), participation.getStartedAt(),
+                            participation.getEndedAt(), participation.getReason()))
+                    .toList());
+            response.setOrganizationParticipations(organizationParticipationService
+                    .history(workOrder.getTenantId(), workOrder.getId()).stream()
+                    .map(participation -> new WorkOrderOrganizationParticipationDTO(
+                            participation.getId(), participation.getOrgUnitId(),
+                            participation.getOrganizationNameSnapshot(), participation.getRelationType().name(),
+                            Boolean.TRUE.equals(participation.getActive()), participation.getStartedAt(),
+                            participation.getEndedAt(), participation.getReason()))
+                    .toList());
+        } else {
+            response.setDepartmentParticipations(List.of());
+            response.setOrganizationParticipations(List.of());
+        }
         response.setReworkCount(workOrder.getReworkCount());
         response.setAllowedActions(workOrderAccessPolicy.allowedActions(workOrder));
-        response.setAllowedViews(workOrderAccessPolicy.allowedViews(workOrder));
         response.setCurrentAssignment(lifecycleService.assignmentDTO(workOrder.getCurrentAssignment()));
         response.setPendingAssignment(lifecycleService.assignmentDTO(workOrder.getPendingAssignment()));
         applyHandlerProjection(workOrder, response);

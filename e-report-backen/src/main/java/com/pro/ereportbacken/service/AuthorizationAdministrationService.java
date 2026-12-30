@@ -409,7 +409,7 @@ public class AuthorizationAdministrationService {
                                     AuthorizationPlanResponseDTO.ChangeKind.REMOVE,
                                     snapshot(grant, permission, now), null)));
                     removed.add(grant.getId());
-                    resultingCount--;
+                    if (grant.getStatus() == PermissionGrantStatus.ACTIVE) resultingCount--;
                 }
                 case REATTACH_PERMISSION -> {
                     requireTargetAction(target, PermissionCatalog.USER_AUTHORIZATION_REATTACH);
