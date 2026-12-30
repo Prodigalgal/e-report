@@ -5,7 +5,7 @@ import {
 } from '@mui/material';
 
 import {
-    ACTIONS, KINDS, canUpgrade, choosePosition, currentPositions, diagnosisQuery, filterSources,
+    ACTIONS, canUpgrade, choosePosition, currentPositions, diagnosisQuery, filterSources,
     initialPositionDraft, positionOptions, positionRequest, scopeDirectory, scopeLabel,
 } from '../../../../shared/position-workflow.ts';
 import apiClient from '../../services/apiClient';
@@ -47,13 +47,13 @@ function Sources({ sources, onDiagnose }) {
 
 function PositionEditor({ url, edit, view, person, onClose, onApplied }) {
     const { action, assignment } = edit;
-    const [draft, setDraft] = useState(() => initialPositionDraft(edit, view));
+    const [draft, setDraft] = useState(() => initialPositionDraft(edit));
     const [review, setReview] = useState(null);
     const [error, setError] = useState('');
     const [working, setWorking] = useState(false);
     const [directory, setDirectory] = useState(null);
     const [showRanges, setShowRanges] = useState(false);
-    const delegated = draft.kind === 'DELEGATION';
+    const delegated = edit.action === 'DELEGATE' || assignment?.kind === 'DELEGATION';
     const current = currentPositions(view);
     const options = assignment ? positionOptions(view, delegated) : current.available(delegated);
     const selected = view.options.find(option => option.profileId === draft.profileId);
@@ -104,15 +104,15 @@ function PositionEditor({ url, edit, view, person, onClose, onApplied }) {
                     {error && <Alert severity="error">{error}</Alert>}
                     {assignment && (
                         <Typography fontWeight={700}>
-                            {assignment.displayName} · {KINDS[assignment.kind]} · V{assignment.version}
+                            {assignment.displayName}{assignment.kind === 'DELEGATION' ? ' · 委派分配权' : ''} · V{assignment.version}
                             {action === 'UPGRADE' && ` → V${selected?.version}`}
                         </Typography>
                     )}
                     {review ? (
                         <>
-                            {!assignment && <Typography>{selected?.displayName || '岗位已更新'} · V{review.request.expectedVersion} · {KINDS[draft.kind]}</Typography>}
+                            {!assignment && <Typography>{selected?.displayName || '岗位已更新'} · V{review.request.expectedVersion}</Typography>}
                             <Typography variant="body2">
-                                {scopeLabel(draft.scope, draft.scopeIds)} · {expiry(draft.expiresAt)}
+                                {assignment?.summary || selected?.summary || scopeLabel(draft.scope, draft.scopeIds)} · {expiry(draft.expiresAt)}
                             </Typography>
                             <Typography variant="body2">变更原因 · {review.request.reason}</Typography>
                             {review.preview.impacts.map((impact, index) => <Alert key={index} severity="warning">{impact}</Alert>)}
@@ -123,28 +123,17 @@ function PositionEditor({ url, edit, view, person, onClose, onApplied }) {
                         <Box component="fieldset" disabled={working} sx={{ m: 0, p: 0, border: 0, minWidth: 0 }}>
                             <Stack spacing={2}>
                                 {assignment ? (
-                                    <Typography>{scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}</Typography>
+                                    <Typography>{assignment.summary || scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}</Typography>
                                 ) : (
                                     <>
                                         {delegated && <Alert severity="info">允许该用户向本部门人员分配选定岗位。委派本身不授予该岗位的业务操作权限。</Alert>}
                                         <Autocomplete
                                             size="small" options={options} value={selected || null}
                                             getOptionLabel={option => `${option.displayName} · V${option.version}`}
-                                            onChange={(_, option) => { setDraft(choosePosition(view, draft, option?.profileId || '')); setError(''); }}
+                                            onChange={(_, option) => { setDraft(choosePosition(view, draft, option?.profileId || '', delegated)); setError(''); }}
                                             renderInput={params => <TextField {...params} label="选择岗位" placeholder="搜索岗位名称" autoFocus required />}
                                         />
-                                        {selected && <Typography variant="body2" color="text.secondary">{selected.permissions.length} 项权限 · {scopeLabel(draft.scope)}</Typography>}
-                                        {selected && !delegated && current.primary && (
-                                            <Typography variant="body2" color="text.secondary">
-                                                已有主岗位「{current.primary.displayName}」，可增加兼任或临时岗位。
-                                            </Typography>
-                                        )}
-                                        {!delegated && selected && (
-                                            <TextField select size="small" label="任职类型" value={draft.kind}
-                                                       onChange={event => patch({ kind: event.target.value })}>
-                                                {current.kinds.map(kind => <MenuItem key={kind} value={kind}>{KINDS[kind]}</MenuItem>)}
-                                            </TextField>
-                                        )}
+                                        {selected && <Typography variant="body2" color="text.secondary">{selected.permissions.length} 项权限 · {delegated ? '仅本部门分配权' : selected.summary || scopeLabel(draft.scope)}</Typography>}
                                         {!delegated && selected && selected.scopes.length > 1 && (
                                             <TextField select size="small" label="数据范围" value={draft.scope}
                                                        onChange={event => {
@@ -184,10 +173,9 @@ function PositionEditor({ url, edit, view, person, onClose, onApplied }) {
                                         )}
                                         <TextField label="有效期至（北京时间）" type="datetime-local" size="small"
                                             slotProps={{ inputLabel: { shrink: true } }}
-                                            required={draft.kind === 'TEMPORARY'}
                                             value={draft.localExpiry || ''}
                                             onChange={event => patch({ localExpiry: event.target.value, expiresAt: parseDateTimeInput(event.target.value) })}
-                                            helperText={draft.kind === 'TEMPORARY' ? '临时岗位必须填写结束时间' : '留空为长期有效'} />
+                                            helperText="留空为长期有效" />
                                     </>
                                 )}
                                 <TextField label="变更原因" size="small" required multiline minRows={2} value={draft.reason}
@@ -296,7 +284,7 @@ export default function PositionPanel({ userId, person, editable, onApplied }) {
                         {editable && current.available(true).length > 0 &&
                             <Button size="small" variant="outlined" onClick={() => setEdit({ action: 'DELEGATE' })}>委派分配权</Button>}
                         {editable && current.available(false).length > 0 &&
-                            <Button size="small" variant="contained" onClick={() => setEdit({ action: 'ASSIGN' })}>{current.roles.length ? '添加岗位' : '分配岗位'}</Button>}
+                            <Button size="small" variant="contained" onClick={() => setEdit({ action: 'ASSIGN' })}>分配岗位</Button>}
                     </Stack>
                 </Stack>
                 {editable && current.available(true).length > 0 && (
@@ -309,13 +297,13 @@ export default function PositionPanel({ userId, person, editable, onApplied }) {
                     {rows.map(assignment => (
                         <Box key={assignment.id} sx={{ py: 1, overflowWrap: 'anywhere' }}>
                             <Stack {...rowProps}>
-                                <Chip size="small" label={KINDS[assignment.kind]} color={assignment.kind === 'PRIMARY' && assignment.active ? 'primary' : 'default'} sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }} />
+                                {assignment.kind === 'DELEGATION' && <Chip size="small" label="委派分配权" />}
                                 <Box sx={{ flex: 1 }}>
                                     <Typography variant="body2" fontWeight={700}>
                                         {assignment.displayName} · V{assignment.version}{current.expired.includes(assignment) ? ' · 已到期' : !assignment.active && ' · 已暂停'}
                                     </Typography>
                                     <Typography variant="body2" color="text.secondary">
-                                        {scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}
+                                        {assignment.summary || scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}
                                     </Typography>
                                 </Box>
                                 {editable && canUpgrade(view, assignment) &&

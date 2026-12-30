@@ -18,6 +18,10 @@ import static com.pro.ereportbacken.security.PermissionCatalog.*;
 @Service
 @RequiredArgsConstructor
 public class PositionCatalog {
+    private static final String CITY = "CITY_COMPANY_ADMINISTRATOR";
+    private static final String COUNTY = "COUNTY_COMPANY_ADMINISTRATOR";
+    private static final String INSTALLER = "INSTALLATION_WORKER";
+    private static final String MAINTAINER = "MAINTENANCE_WORKER";
     private static final String NETWORK = "NETWORK_DEPARTMENT_ADMINISTRATOR";
     private static final String TIETONG = "CMCC_TIETONG_ADMINISTRATOR";
     private static final String RESIDENTIAL = "RESIDENTIAL_NETWORK_MAINTENANCE_ADMINISTRATOR";
@@ -28,13 +32,45 @@ public class PositionCatalog {
     private final AuthorizationProfilePermissionRuleRepository rules;
     private final PermissionRepository permissions;
 
-    public record Definition(UUID id, String code, String name, int version, List<String> permissions, boolean manager) {
+    private final OrgUnitRepository organizations;
+    private final DepartmentRepository departments;
+
+    public record Target(OrgUnitType type, String departmentCode) {
+        boolean accepts(Definition profile) {
+            if (!profile.fixed()) return true;
+            if (type == null) return false;
+            return switch (profile.code()) {
+                case CITY -> type == OrgUnitType.CITY;
+                case COUNTY -> type == OrgUnitType.COUNTY;
+                case NETWORK -> "NETWORK_DEPARTMENT".equals(departmentCode);
+                case TIETONG -> "CMCC_TIETONG".equals(departmentCode);
+                case RESIDENTIAL -> "RESIDENTIAL_NETWORK_MAINTENANCE".equals(departmentCode);
+                case INSTALLER, MAINTAINER -> departmentCode != null;
+                default -> false;
+            };
+        }
+    }
+
+    // 部门只决定哪些岗位可以手动分配，不产生任职或权限。
+    Target target(User user) {
+        var org = organizations.findByTenantIdAndId(user.getTenantId(), user.getOrgUnitId())
+                .filter(o -> o.getStatus() == TenantStatus.ACTIVE);
+        if (org.isEmpty()) return new Target(null, null);
+        if (user.getDepartmentId() == null) return new Target(org.get().getUnitType(), null);
+        return departments.findByTenantIdAndId(user.getTenantId(), user.getDepartmentId())
+                .filter(d -> d.getStatus() == DepartmentStatus.ACTIVE && user.getOrgUnitId().equals(d.getOrgUnitId()))
+                .map(d -> new Target(org.get().getUnitType(), d.getCode())).orElse(new Target(null, null));
+    }
+
+    public record Definition(UUID id, String code, String name, int version, List<String> permissions,
+                             boolean fixed, String summary) {
+
         public boolean delegable() {
-            return !manager && permissions.stream().allMatch(p -> p.startsWith("work-order:")
+            return !fixed() && permissions.stream().allMatch(p -> p.startsWith("work-order:")
                     && !p.contains(":self-") && !p.endsWith(":cancel") && !p.endsWith(":audit:view"));
         }
         public List<String> actionScopes(String permission) {
-            if (manager || !permissions.contains(permission)) return List.of();
+            if (fixed() || !permissions.contains(permission)) return List.of();
             var base = scopeFor(this, permission, "DEFAULT");
             if (permission.endsWith(":report") || permission.endsWith(":withdraw")
                     || permission.contains(":verification:reporter-") || base == DataScope.PARTICIPANT)
@@ -51,7 +87,7 @@ public class PositionCatalog {
             return choices;
         }
         public List<String> scopes() {
-            if (manager || permissions.stream().anyMatch(p -> p.contains(":verification:reporter-")))
+            if (fixed() || permissions.stream().anyMatch(p -> p.contains(":verification:reporter-")))
                 return List.of("DEFAULT");
             return List.of("DEFAULT", "DEPARTMENT", "DEPARTMENT_TREE", "ORGANIZATION",
                     "ORGANIZATION_TREE", "SPECIFIED_DEPARTMENTS", "SPECIFIED_ORGANIZATIONS");
@@ -59,10 +95,7 @@ public class PositionCatalog {
     }
 
     public List<Definition> available(UUID tenant) {
-        List<Definition> result = new ArrayList<>();
-        result.add(manager(NETWORK, "移动网络部管理员"));
-        result.add(manager(TIETONG, "铁通管理员"));
-        result.add(manager(RESIDENTIAL, "驻地网维护管理员"));
+        List<Definition> result = new ArrayList<>(STANDARD);
         List<AuthorizationProfile> active = profiles.findByTenantIdAndActiveTrueOrderBySortOrderAscDisplayNameAsc(tenant)
                 .stream().filter(p -> p.getCurrentVersionId() != null).toList();
         List<UUID> ids = active.stream().map(AuthorizationProfile::getCurrentVersionId).toList();
@@ -81,7 +114,7 @@ public class PositionCatalog {
                     .map(r -> names.get(r.getPermissionId())).toList();
             if (list.isEmpty() || !list.stream().allMatch(PositionCatalog::supported)) continue;
             result.add(new Definition(profile.getId(), profile.getCode(), profile.getDisplayName(),
-                    version.getVersionNo(), list.stream().sorted().toList(), false));
+                    version.getVersionNo(), list.stream().sorted().toList(), false, null));
         }
         return result;
     }
@@ -91,21 +124,53 @@ public class PositionCatalog {
                 || (name.startsWith("work-order:") && !name.contains(":transfer:")));
     }
 
-    private Definition manager(String code, String name) {
-        Set<String> keys = new HashSet<>(Set.of(ALL_AUDITORS, ALL_VERIFIERS, WORK_ORDER_EXPORTER));
+    // 管理岗位只组合已接入范围判定的动作。系统账号基线、逐项转授权和系统配置不随岗位发放。
+    private static final List<Definition> STANDARD = List.of(
+            standard(CITY, "市公司管理员", "本市及下属县公司 · 人员资料、授权查看、工单调度、验收、审计和导出"),
+            standard(COUNTY, "县公司管理员", "仅本县公司 · 人员资料、授权查看、工单调度、验收、审计和导出"),
+            standard(TIETONG, "铁通管理员", "本部门及下级人员 · 协作处理工单，按责任部门调度、验收和导出"),
+            standard(RESIDENTIAL, "驻地网管理员", "本部门及下级人员 · 提单，按提单部门验收、审计和导出"),
+            standard(INSTALLER, "装维人员", "处理箱门未关工单，提交并跟踪本人网络故障和破损箱体更换工单"),
+            standard(MAINTAINER, "维护人员", "处理网络故障和破损箱体更换工单，提交并跟踪本人箱门未关工单"),
+            standard(NETWORK, "移动网络部管理员", "本部门及下级人员资料 · 查看本县人员，调度和管控本组织工单")
+    );
+
+    private static Definition standard(String code, String name, String summary) {
+        Set<String> keys = new HashSet<>();
+        Set<String> names = new TreeSet<>();
+        if (!INSTALLER.equals(code) && !MAINTAINER.equals(code)) {
+            names.addAll(ACCOUNT);
+            names.add(DASHBOARD_STATISTICS_VIEW);
+            names.add(PermissionCatalog.DEPARTMENT_VIEW);
+            keys.addAll(Set.of(ALL_AUDITORS, ALL_VERIFIERS, WORK_ORDER_EXPORTER));
+        }
         switch (code) {
+            case CITY, COUNTY -> keys.add(ALL_DISPATCHERS);
             case NETWORK -> keys.addAll(Set.of(ALL_DISPATCHERS, ALL_CONTROLLERS));
             case TIETONG -> keys.addAll(Set.of(ALL_WORKERS, ALL_DISPATCHERS, "PROFILE_BOX_DOOR_OPEN_WORKER"));
             case RESIDENTIAL -> keys.add(ALL_REPORTERS);
-            default -> throw new IllegalArgumentException("未知部门岗位");
+            case INSTALLER -> keys.addAll(Set.of("PROFILE_BOX_DOOR_OPEN_WORKER", "PROFILE_NETWORK_FAULT_REPORTER",
+                    "PROFILE_DAMAGED_BOX_REPLACEMENT_REPORTER"));
+            case MAINTAINER -> keys.addAll(Set.of(ALL_WORKERS, "PROFILE_BOX_DOOR_OPEN_REPORTER"));
+            default -> throw new IllegalArgumentException("未知岗位");
         }
-        Set<String> names = new TreeSet<>(ACCOUNT);
-        names.add(DASHBOARD_STATISTICS_VIEW);
-        names.add(PermissionCatalog.DEPARTMENT_VIEW);
-        templates(false).stream().filter(t -> keys.contains(t.systemKey()))
-                .forEach(t -> t.rules().forEach(r -> names.add(r.permissionName())));
+        for (var template : templates(false)) {
+            if (keys.remove(template.systemKey()))
+                template.rules().forEach(rule -> names.add(rule.permissionName()));
+        }
+        if (!keys.isEmpty()) throw new IllegalStateException("岗位组件缺失 " + keys);
         return new Definition(UUID.nameUUIDFromBytes(("position/" + code).getBytes(StandardCharsets.UTF_8)),
-                code, name, 1, List.copyOf(names), true);
+                code, name, 1, List.copyOf(names), true, summary);
+    }
+
+    String summary(PositionAssignment row) {
+        return STANDARD.stream().filter(p -> p.id().equals(row.getProfileId()) && p.version() == row.getProfileVersion())
+                .map(Definition::summary).findFirst().orElse(null);
+    }
+
+    boolean validForHolder(PositionAssignment row, User holder) {
+        return STANDARD.stream().filter(p -> p.id().equals(row.getProfileId())).findFirst()
+                .map(p -> target(holder).accepts(p)).orElse(true);
     }
 
     public static DataScope scopeFor(Definition profile, String permission, String selection) {
@@ -115,7 +180,14 @@ public class PositionCatalog {
                 || permission.endsWith(":assignment:accept") || permission.endsWith(":assignment:reject"))
             return DataScope.PARTICIPANT;
         if (!"DEFAULT".equals(selection)) return DataScope.valueOf(selection);
-        if (profile.manager()) {
+        if (profile.fixed()) {
+            if (CITY.equals(profile.code())) return DataScope.ORGANIZATION_TREE;
+            if (COUNTY.equals(profile.code())) return DataScope.ORGANIZATION;
+            if (INSTALLER.equals(profile.code()) || MAINTAINER.equals(profile.code())) {
+                // 同一岗位按工单类型区分提单人和处理人，不能把本人提单的查询扩大到协作范围。
+                boolean boxDoor = permission.startsWith("work-order:box-door-open:");
+                return boxDoor == INSTALLER.equals(profile.code()) ? DataScope.COLLABORATION : DataScope.REPORTER;
+            }
             if (ACCOUNT.contains(permission))
                 return NETWORK.equals(profile.code()) && USER_MANAGE_VIEW.equals(permission)
                         ? DataScope.ORGANIZATION : DataScope.DEPARTMENT_TREE;

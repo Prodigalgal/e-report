@@ -18,6 +18,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class PositionResolver {
     private final PositionAssignmentRepository assignments;
+    private final PositionCatalog catalog;
     private final UserRepository users;
     private final DepartmentRepository departments;
     private final OrganizationHierarchyService hierarchy;
@@ -52,6 +53,7 @@ public class PositionResolver {
         if (row.getDepartmentId() != null && departments.findByTenantIdAndId(tenant, row.getDepartmentId())
                 .filter(d -> d.getStatus() == DepartmentStatus.ACTIVE && d.getOrgUnitId().equals(row.getOrgUnitId()))
                 .isEmpty()) return false;
+        if (!catalog.validForHolder(row, holder)) return false;
         if (row.getParentId() != null) {
             var parent = assignments.findByTenantIdAndId(tenant, row.getParentId()).orElse(null);
             return parent != null && parent.getKind() == PositionAssignment.Kind.DELEGATION

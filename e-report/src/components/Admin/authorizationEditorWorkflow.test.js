@@ -108,24 +108,25 @@ test('岗位分配与委派分别检查账号和选项许可，委派范围固�
     assert.equal(positionRequest(view, edit, draft), null);
     assert.deepEqual(positionRequest(view, edit, { ...draft, scope: 'ORGANIZATION', scopeIds: ['other'], reason: ' 交接 ' }), {
         action: 'DELEGATE', profileId: 'dispatch', expectedVersion: 4, scope: 'DEPARTMENT',
-        kind: 'DELEGATION', expiresAt: null, reason: '交接',
+        expiresAt: null, reason: '交接',
     });
     assert.equal(positionRequest(view, edit, { ...draft, reason: '交接', profileId: 'worker' }), null);
 });
 
-test('临时岗位必须到期，指定范围必须非空，切换岗位清空旧对象', () => {
+test('岗位期限可选，指定范围必须非空，切换岗位清空旧对象', () => {
     const edit = { action: 'ASSIGN' };
     const draft = choosePosition(view, { ...initialPositionDraft(edit), reason: '代班', scopeIds: ['stale'] }, 'worker');
     assert.equal(draft.scope, 'DEFAULT');
     assert.deepEqual(draft.scopeIds, []);
-    assert.equal(positionRequest(view, edit, { ...draft, kind: 'TEMPORARY' }), null);
+    assert.equal('kind' in draft, false);
+    assert.equal(positionRequest(view, edit, draft).expiresAt, null);
     assert.equal(positionRequest(view, edit, { ...draft, scope: 'SPECIFIED_DEPARTMENTS' }), null);
     assert.equal(positionRequest(view, edit, { ...draft, scope: 'ORGANIZATION' }), null);
     const expiresAt = '2027-01-02T04:00:00Z';
     assert.deepEqual(positionRequest(view, edit, {
-        ...draft, kind: 'TEMPORARY', expiresAt, scope: 'SPECIFIED_DEPARTMENTS', scopeIds: ['first', 'first', 'second'],
+        ...draft, expiresAt, scope: 'SPECIFIED_DEPARTMENTS', scopeIds: ['first', 'first', 'second'],
     }), {
-        action: 'ASSIGN', profileId: 'worker', expectedVersion: 3, kind: 'TEMPORARY',
+        action: 'ASSIGN', profileId: 'worker', expectedVersion: 3,
         scope: 'SPECIFIED_DEPARTMENTS', scopeIds: ['first', 'second'], expiresAt, reason: '代班',
     });
 });

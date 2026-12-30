@@ -15,9 +15,9 @@ import { TextField } from '@/ui/text-field';
 import { colors } from '@/ui/theme';
 import { formatDateTime } from '@/utils/format';
 import {
-  ACTIONS, KINDS, canUpgrade, choosePosition, currentPositions, filterSources, initialPositionDraft, positionOptions,
+  ACTIONS, canUpgrade, choosePosition, currentPositions, filterSources, initialPositionDraft, positionOptions,
   positionRequest, scopeDirectory, scopeLabel,
-  type PermissionSource, type PositionDraft, type PositionEdit, type PositionKind, type PositionPreview,
+  type PermissionSource, type PositionDraft, type PositionEdit, type PositionPreview,
   type PositionRequest, type PositionView,
 } from '../../../../shared/position-workflow';
 import { DateTimeField } from './authorization-editor';
@@ -64,10 +64,10 @@ function PositionEditor({ userId, edit, view, person, onClose, onApplied }: {
   onApplied: (next: PositionView) => void;
 }) {
   const { action, assignment } = edit;
-  const [draft, setDraft] = useState(() => initialPositionDraft(edit, view));
+  const [draft, setDraft] = useState(() => initialPositionDraft(edit));
   const [review, setReview] = useState<{ request: PositionRequest; preview: PositionPreview } | null>(null);
   const [showRanges, setShowRanges] = useState(false);
-  const delegated = draft.kind === 'DELEGATION';
+  const delegated = edit.action === 'DELEGATE' || assignment?.kind === 'DELEGATION';
   const current = currentPositions(view);
   const options = assignment ? positionOptions(view, delegated) : current.available(delegated);
   const selected = view.options.find(option => option.profileId === draft.profileId);
@@ -112,14 +112,14 @@ function PositionEditor({ userId, edit, view, person, onClose, onApplied }: {
       {error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(error, '岗位变更失败，请核对权限和范围后重试。')}</Text>}
       {assignment && (
         <Text style={label}>
-          {assignment.displayName} · {KINDS[assignment.kind]} · V{assignment.version}
+          {assignment.displayName}{assignment.kind === 'DELEGATION' ? ' · 委派分配权' : ''} · V{assignment.version}
           {action === 'UPGRADE' && ` → V${selected?.version}`}
         </Text>
       )}
       {review ? (
         <>
-          {!assignment && <Text style={label}>{selected?.displayName} · V{selected?.version} · {KINDS[draft.kind]}</Text>}
-          <Text selectable style={secondary}>{scopeLabel(draft.scope, draft.scopeIds)} · {expiry(draft.expiresAt)}</Text>
+          {!assignment && <Text style={label}>{selected?.displayName} · V{selected?.version}</Text>}
+          <Text selectable style={secondary}>{assignment?.summary || selected?.summary || scopeLabel(draft.scope, draft.scopeIds)} · {expiry(draft.expiresAt)}</Text>
           <Text style={secondary}>变更原因 · {review.request.reason}</Text>
           {review.preview.impacts.map((impact, index) => <Text key={index} style={{ color: colors.warning }}>{impact}</Text>)}
           <AppButton title="返回修改" variant="ghost" disabled={working} onPress={() => setReview(null)} />
@@ -129,21 +129,15 @@ function PositionEditor({ userId, edit, view, person, onClose, onApplied }: {
       ) : (
         <View style={{ gap: 12 }} pointerEvents={working ? 'none' : 'auto'}>
           {assignment ? (
-            <Text selectable style={secondary}>{scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}</Text>
+            <Text selectable style={secondary}>{assignment.summary || scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}</Text>
           ) : (
             <>
               {delegated && <Text style={secondary}>允许该用户向本部门人员分配选定岗位。委派本身不授予该岗位的业务操作权限。</Text>}
               <SelectField label="选择岗位" value={draft.profileId}
                 options={[{ label: '请选择', value: '' }, ...options.map(option => ({
                   label: `${option.displayName} · V${option.version}`, value: option.profileId,
-                }))]} onChange={id => setDraft(choosePosition(view, draft, id))} />
-              {selected && <Text style={secondary}>{selected.permissions.length} 项权限 · {scopeLabel(draft.scope)}</Text>}
-              {selected && !delegated && current.primary && <Text style={secondary}>已有主岗位「{current.primary.displayName}」，可增加兼任或临时岗位。</Text>}
-              {!delegated && selected && (
-                <SelectField label="任职类型" value={draft.kind}
-                  options={current.kinds.map(kind => ({ label: KINDS[kind], value: kind }))}
-                  onChange={value => patch({ kind: value as PositionKind })} />
-              )}
+                }))]} onChange={id => setDraft(choosePosition(view, draft, id, delegated))} />
+              {selected && <Text style={secondary}>{selected.permissions.length} 项权限 · {delegated ? '仅本部门分配权' : selected.summary || scopeLabel(draft.scope)}</Text>}
               {!delegated && selected && selected.scopes.length > 1 && (
                 <SelectField label="数据范围" value={draft.scope}
                   options={selected.scopes.map(scope => ({ label: scopeLabel(scope), value: scope }))}
@@ -172,7 +166,7 @@ function PositionEditor({ userId, edit, view, person, onClose, onApplied }: {
                     value: unit.id,
                   }))} onChange={scopeIds => patch({ scopeIds })} />
               ))}
-              <DateTimeField label="有效期至（北京时间）" emptyLabel={draft.kind === 'TEMPORARY' ? '临时岗位必须填写结束时间' : '长期有效'}
+              <DateTimeField label="有效期至（北京时间）" emptyLabel="长期有效"
                 value={draft.expiresAt} onChange={expiresAt => patch({ expiresAt })} />
             </>
           )}
@@ -244,7 +238,7 @@ export function PositionPanel({ userId, person, editable, onApplied }: {
       <Text style={secondary}>生效岗位 {current.roles.filter(r => r.active).length} · 有效委派 {current.delegations.filter(r => r.active).length}</Text>
       <View style={row}>
         {editable && !!current.available(false).length &&
-          <AppButton title={current.roles.length ? '添加岗位' : '分配岗位'} onPress={() => setEdit({ action: 'ASSIGN' })} />}
+          <AppButton title="分配岗位" onPress={() => setEdit({ action: 'ASSIGN' })} />}
         {editable && !!current.available(true).length &&
           <AppButton title="委派分配权" variant="secondary" onPress={() => setEdit({ action: 'DELEGATE' })} />}
         <AppButton title="权限诊断" variant="ghost" onPress={() => setDiagnose('')} />
@@ -255,8 +249,8 @@ export function PositionPanel({ userId, person, editable, onApplied }: {
       {!current.roles.length && <Text style={secondary}>尚未分配岗位。</Text>}
       {rows.map(assignment => (
         <View key={assignment.id} style={listItem}>
-          <Text style={label}>{assignment.displayName} · {KINDS[assignment.kind]} · V{assignment.version}{current.expired.includes(assignment) ? ' · 已到期' : !assignment.active && ' · 已暂停'}</Text>
-          <Text selectable style={secondary}>{scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}</Text>
+          <Text style={label}>{assignment.displayName}{assignment.kind === 'DELEGATION' ? ' · 委派分配权' : ''} · V{assignment.version}{current.expired.includes(assignment) ? ' · 已到期' : !assignment.active && ' · 已暂停'}</Text>
+          <Text selectable style={secondary}>{assignment.summary || scopeLabel(assignment.scope, assignment.scopeIds)} · {expiry(assignment.expiresAt)}</Text>
           <View style={row}>
             {editable && canUpgrade(view, assignment) &&
               <AppButton title="升级版本" variant="secondary" onPress={() => setEdit({ action: 'UPGRADE', assignment })} />}

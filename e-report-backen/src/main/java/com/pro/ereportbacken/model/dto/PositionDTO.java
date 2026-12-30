@@ -27,10 +27,10 @@ public final class PositionDTO {
     }
     public record Assignment(UUID id, UUID profileId, String displayName, int version, Kind kind,
                              String scope, Set<UUID> scopeIds, LocalDateTime validFrom, LocalDateTime expiresAt,
-                             boolean active, boolean canRevoke, boolean upgradeAvailable) {}
+                             boolean active, boolean canRevoke, boolean upgradeAvailable, String summary) {}
     public record Option(UUID profileId, String displayName, int version, List<String> scopes,
                          boolean canAssign, boolean canDelegate, List<String> permissions,
-                         List<ActionRange> ranges) {}
+                         List<ActionRange> ranges, String summary) {}
     public record ActionRange(String permissionName, String displayName, List<String> scopes) {}
     public record Source(String permissionName, String displayName, String source, String scope,
                          Set<UUID> scopeIds, LocalDateTime expiresAt, boolean active) {}

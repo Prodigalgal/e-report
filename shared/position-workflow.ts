@@ -14,6 +14,7 @@ export type PositionAssignment = {
     active: boolean;
     canRevoke: boolean;
     upgradeAvailable: boolean;
+    summary?: string | null;
 };
 
 export type PositionOption = {
@@ -23,6 +24,7 @@ export type PositionOption = {
     scopes: string[];
     canAssign: boolean;
     canDelegate: boolean;
+    summary?: string | null;
     permissions: string[];
     ranges: { permissionName: string; displayName: string; scopes: string[] }[];
 };
@@ -50,7 +52,6 @@ export type PositionRequest = {
     action: PositionAction;
     assignmentId?: string;
     profileId?: string;
-    kind?: PositionKind;
     scope?: string;
     scopeIds?: string[];
     expiresAt?: string | null;
@@ -71,9 +72,6 @@ export type PositionEdit = { action: PositionAction; assignment?: PositionAssign
 
 export const ACTIONS = {
     ASSIGN: '分配岗位', REVOKE: '撤销', UPGRADE: '升级版本', DELEGATE: '委派分配权',
-};
-export const KINDS = {
-    PRIMARY: '主岗位', SECONDARY: '兼任岗位', TEMPORARY: '临时岗位', DELEGATION: '岗位委派',
 };
 const SCOPES: Record<string, string> = {
     DEFAULT: '按岗位默认范围',
@@ -117,7 +115,6 @@ export function canUpgrade(view: PositionView, assignment: PositionAssignment) {
 export type PositionDraft = {
     profileId: string;
     actionScopes: Record<string, string>;
-    kind: PositionKind;
     scope: string;
     scopeIds: string[];
     expiresAt: string | null;
@@ -129,21 +126,19 @@ export function currentPositions(view: PositionView, now = Date.now()) {
     const held = (view.assignments || []).filter(row => !row.expiresAt || Date.parse(row.expiresAt) > now);
     const roles = held.filter(row => row.kind !== 'DELEGATION');
     const delegations = held.filter(row => row.kind === 'DELEGATION');
-    const primary = roles.find(row => row.kind === 'PRIMARY');
     const available = (delegate: boolean) => positionOptions(view, delegate)
         .filter(option => !(delegate ? delegations : roles).some(row => row.profileId === option.profileId));
     return {
-        primary, roles: primary ? [primary, ...roles.filter(row => row !== primary)] : roles,
+        roles,
         delegations, expired: (view.assignments || []).filter(row => !held.includes(row)),
-        available, kinds: (primary ? ['SECONDARY', 'TEMPORARY'] : ['PRIMARY', 'SECONDARY', 'TEMPORARY']) as PositionKind[],
+        available,
     };
 }
 
-export function initialPositionDraft({ action, assignment }: PositionEdit, view?: PositionView): PositionDraft {
+export function initialPositionDraft({ action, assignment }: PositionEdit): PositionDraft {
     return {
         profileId: assignment?.profileId || '',
         actionScopes: {},
-        kind: action === 'DELEGATE' ? 'DELEGATION' : assignment?.kind || (view && !currentPositions(view).primary ? 'PRIMARY' : 'SECONDARY'),
         scope: action === 'DELEGATE' ? 'DEPARTMENT' : assignment?.scope || '',
         scopeIds: assignment?.scopeIds || [],
         expiresAt: assignment?.expiresAt || null,
@@ -151,10 +146,10 @@ export function initialPositionDraft({ action, assignment }: PositionEdit, view?
     };
 }
 
-export function choosePosition(view: PositionView, draft: PositionDraft, profileId: string): PositionDraft {
+export function choosePosition(view: PositionView, draft: PositionDraft, profileId: string, delegate = false): PositionDraft {
     const option = view.options.find(item => item.profileId === profileId);
     const scope = option?.scopes.includes('DEFAULT') ? 'DEFAULT' : option?.scopes[0] || '';
-    return { ...draft, profileId, actionScopes: {}, scopeIds: [], scope: draft.kind === 'DELEGATION' ? 'DEPARTMENT' : scope };
+    return { ...draft, profileId, actionScopes: {}, scopeIds: [], scope: delegate ? 'DEPARTMENT' : scope };
 }
 
 // 只有预览通过的原始请求可以加上服务端令牌后提交，避免两次请求间选择值漂移。
@@ -165,27 +160,26 @@ export function positionRequest(view: PositionView, edit: PositionEdit, draft: P
     if (action === 'REVOKE') {
         return assignment?.canRevoke ? { action, reason, assignmentId: assignment.id } : null;
     }
-    const option = positionOptions(view, draft.kind === 'DELEGATION').find(item => item.profileId === draft.profileId);
+    const option = positionOptions(view, action === 'DELEGATE').find(item => item.profileId === draft.profileId);
     if (!option) return null;
     const expectedVersion = option.version;
     if (action === 'UPGRADE') {
         return assignment && canUpgrade(view, assignment) && assignment.profileId === option.profileId
             ? { action, reason, assignmentId: assignment.id, expectedVersion } : null;
     }
-    const { kind, scope, expiresAt, profileId } = draft;
+    const { scope, expiresAt, profileId } = draft;
     const current = currentPositions(view);
     if (!current.available(action === 'DELEGATE').some(item => item.profileId === profileId)) return null;
     if (action === 'DELEGATE') {
-        if (kind !== 'DELEGATION') return null;
-        return { action, reason, profileId, kind, scope: 'DEPARTMENT', expiresAt, expectedVersion };
+        return { action, reason, profileId, scope: 'DEPARTMENT', expiresAt, expectedVersion };
     }
-    if (kind === 'DELEGATION' || !current.kinds.includes(kind) || !option.scopes.includes(scope) || (kind === 'TEMPORARY' && !expiresAt)) return null;
+    if (!option.scopes.includes(scope)) return null;
     const scopeIds = scopeDirectory(scope) ? [...new Set(draft.scopeIds)] : [];
     if (scopeDirectory(scope) && !scopeIds.length) return null;
     const actionScopes = Object.fromEntries(Object.entries(draft.actionScopes).filter(([, value]) => !!value));
     if (!Object.entries(actionScopes).every(([permission, range]) =>
         option.ranges?.some(item => item.permissionName === permission && item.scopes.includes(range)))) return null;
-    return { action, reason, profileId, kind, scope, scopeIds, expiresAt, expectedVersion,
+    return { action, reason, profileId, scope, scopeIds, expiresAt, expectedVersion,
         ...(Object.keys(actionScopes).length ? { actionScopes } : {}) };
 }
 

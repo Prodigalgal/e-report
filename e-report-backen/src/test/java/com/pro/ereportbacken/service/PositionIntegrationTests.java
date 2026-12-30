@@ -33,6 +33,8 @@ class PositionIntegrationTests {
     @Autowired AuthorizationProfileService profiles;
     @Autowired UserRepository users;
     @Autowired DepartmentRepository departments;
+    @Autowired OrgUnitRepository organizations;
+    @Autowired org.springframework.cache.CacheManager caches;
     @Autowired UserAuthorizationCache cache;
     @Autowired DefaultTenantService tenants;
     @Autowired PermissionGrantChainService chains;
@@ -87,8 +89,10 @@ class PositionIntegrationTests {
         var command = assign(viewer, Kind.PRIMARY, "DEPARTMENT");
         UUID id = apply(employee, command).assignments().getFirst().id();
         assertThat(cache.get(tenant, employee.getId()).activeGrants(USER_MANAGE_VIEW, UtcTime.now())).hasSize(2);
-        assertThatThrownBy(() -> service.preview(employee.getId(), assign(worker, Kind.PRIMARY, "DEFAULT")))
-                .isInstanceOf(IllegalArgumentException.class);
+        // 旧客户端传两次 PRIMARY 也只创建两个并列岗位。同岗位仍然拒绝重复。
+        assertThat(apply(employee, assign(worker, Kind.PRIMARY, "DEFAULT")).assignments()).hasSize(2);
+        assertThatThrownBy(() -> service.preview(employee.getId(), assign(worker, null, "DEFAULT")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("已存在");
         var revoke = revoke(id);
         var preview = service.preview(employee.getId(), revoke);
         assertThatThrownBy(() -> service.apply(employee.getId(), signed(command, preview.previewToken())))
@@ -183,6 +187,9 @@ class PositionIntegrationTests {
     @Test
     void ordinaryAdministratorCanAppointARealManagerWithoutFlatteningItsRules() {
         var profile = profile("RESIDENTIAL_NETWORK_MAINTENANCE_ADMINISTRATOR");
+        var residential = departments.findById(dept).orElseThrow();
+        residential.setCode("RESIDENTIAL_NETWORK_MAINTENANCE");
+        departments.saveAndFlush(residential);
         var existing = cache.snapshot(admin).authorities();
         profile.permissions().stream().filter(p -> !existing.contains(p)).forEach(p -> grant(admin, p, true));
         login(admin);
@@ -193,6 +200,113 @@ class PositionIntegrationTests {
         assertThat(AccountScopePolicy.covers(snapshot, USER_MANAGE_VIEW, employee)).isTrue();
         employee.setDepartmentId(department());
         assertThat(AccountScopePolicy.covers(snapshot, USER_MANAGE_VIEW, employee)).isFalse();
+    }
+
+    @Test
+    void companyPositionsRequireManualAssignmentAndCannotCrossOrganizationLevels() {
+        var city = profile("CITY_COMPANY_ADMINISTRATOR");
+        var county = profile("COUNTY_COMPANY_ADMINISTRATOR");
+        assertThat(city.permissions()).contains(USER_MANAGE_VIEW, USER_AUTHORIZATION_VIEW, NETWORK_FAULT_VIEW)
+                .doesNotContain(USER_AUTHORIZATION_GRANT_OPTION_ISSUE, USER_MANAGE_RESET_PASSWORD, USER_AUTHORIZATION_GRANT);
+        assertThat(county.permissions()).containsExactlyElementsOf(city.permissions());
+        authorizePositions(city, county);
+        var directory = caches.getCache(com.pro.ereportbacken.config.CacheNames.ORGANIZATION_DIRECTORY);
+        var lower = new OrgUnit();
+        lower.setTenantId(tenant);
+        lower.setParentId(org);
+        lower.setCode("county-" + System.nanoTime());
+        lower.setName("测试县公司");
+        lower.setUnitType(OrgUnitType.COUNTY);
+        lower.setPath(tenants.requireRootOrgUnit(tenant).getPath() + lower.getCode() + "/");
+        organizations.saveAndFlush(lower);
+        directory.evict(tenant.toString());
+        try {
+            var d = departments.findById(dept).orElseThrow();
+            d.setCode("NETWORK_DEPARTMENT");
+            d.setOrgUnitId(lower.getId());
+            departments.saveAndFlush(d);
+            employee.setOrgUnitId(lower.getId());
+            manager.setDepartmentId(null);
+            users.saveAndFlush(manager);
+            users.saveAndFlush(employee);
+            var view = service.view(employee.getId());
+            assertThat(view.assignments()).isEmpty();
+            assertThat(view.options()).extracting(Option::displayName).contains("县公司管理员").doesNotContain("市公司管理员");
+            assertThat(service.view(manager.getId()).options()).extracting(Option::displayName)
+                    .contains("市公司管理员").doesNotContain("县公司管理员");
+            assertThatThrownBy(() -> service.preview(employee.getId(), assign(city, null, "DEFAULT")))
+                    .isInstanceOf(AccessDeniedException.class);
+            assertThatThrownBy(() -> service.preview(employee.getId(), assign(county, null, "ORGANIZATION_TREE")))
+                    .isInstanceOf(AccessDeniedException.class);
+            var assignment = apply(employee, assign(county, null, "DEFAULT")).assignments().getFirst();
+            assertThat(assignment.active()).isTrue();
+            var countySnapshot = cache.snapshot(employee);
+            assertThat(AccountScopePolicy.covers(countySnapshot, USER_MANAGE_VIEW, manager)).isFalse();
+            assertThat(countySnapshot.activeGrants(NETWORK_FAULT_VIEW, UtcTime.now())).singleElement()
+                    .satisfies(g -> assertThat(g.scopeIds()).containsExactly(lower.getId()));
+            apply(manager, assign(city, null, "DEFAULT"));
+            assertThat(AccountScopePolicy.covers(cache.snapshot(manager), USER_MANAGE_VIEW, employee)).isTrue();
+            apply(employee, revoke(assignment.id()));
+            assertThat(service.view(employee.getId()).assignments()).isEmpty();
+        } finally {
+            directory.evict(tenant.toString());
+        }
+    }
+
+    @Test
+    void fieldRolesSeparateReportedAndHandledOrdersAndDoNotGrantAdministration() {
+        var installer = profile("INSTALLATION_WORKER");
+        var maintainer = profile("MAINTENANCE_WORKER");
+        authorizePositions(installer, maintainer);
+        assertThat(service.view(employee.getId()).options()).extracting(Option::displayName).contains("装维人员", "维护人员");
+        for (var role : List.of(installer, maintainer)) {
+            assertThat(role.permissions()).allMatch(p -> p.startsWith("work-order:"))
+                    .noneMatch(p -> p.endsWith(":assignment:create") || p.endsWith(":verification:approve")
+                            || p.endsWith(":cancel") || p.endsWith(":export"));
+            assertThat(role.delegable()).isFalse();
+            assertThat(role.scopes()).containsExactly("DEFAULT");
+        }
+        assertThat(installer.permissions()).contains("work-order:box-door-open:claim", "work-order:network-fault:report")
+                .doesNotContain("work-order:network-fault:claim");
+        assertThat(maintainer.permissions()).contains("work-order:network-fault:claim", "work-order:box-door-open:report")
+                .doesNotContain("work-order:box-door-open:claim");
+        apply(employee, assign(installer, null, "DEFAULT"));
+        apply(employee, assign(maintainer, null, "DEFAULT"));
+        var snapshot = cache.snapshot(employee);
+        assertThat(snapshot.activeGrants(NETWORK_FAULT_VIEW, UtcTime.now()))
+                .extracting(UserAuthorizationSnapshot.EffectivePermissionGrant::scope)
+                .containsExactlyInAnyOrder(DataScope.REPORTER, DataScope.COLLABORATION);
+        assertThat(PositionCatalog.scopeFor(installer, "work-order:box-door-open:response:submit", "DEFAULT"))
+                .isEqualTo(DataScope.PARTICIPANT);
+        assertThat(PositionCatalog.scopeFor(maintainer, BOX_DOOR_OPEN_VIEW, "DEFAULT")).isEqualTo(DataScope.REPORTER);
+        assertThat(PositionCatalog.scopeFor(maintainer, "work-order:damaged-box-replacement:view", "DEFAULT"))
+                .isEqualTo(DataScope.COLLABORATION);
+    }
+
+    @Test
+    void departmentManagerSelectionAndSubmissionBothCheckTheDepartment() {
+        var tie = profile("CMCC_TIETONG_ADMINISTRATOR");
+        var residential = profile("RESIDENTIAL_NETWORK_MAINTENANCE_ADMINISTRATOR");
+        authorizePositions(tie, residential);
+        var department = departments.findById(dept).orElseThrow();
+        department.setCode("CMCC_TIETONG");
+        departments.saveAndFlush(department);
+        assertThat(service.view(manager.getId()).options()).extracting(Option::displayName)
+                .contains("铁通管理员").doesNotContain("驻地网管理员");
+        assertThatThrownBy(() -> service.preview(manager.getId(), assign(residential, null, "DEFAULT")))
+                .isInstanceOf(AccessDeniedException.class);
+        assertThat(apply(manager, assign(tie, null, "DEFAULT")).assignments().getFirst().active()).isTrue();
+        department.setCode("RESIDENTIAL_NETWORK_MAINTENANCE");
+        departments.saveAndFlush(department);
+        assertThat(service.view(manager.getId()).assignments().getFirst().active()).isFalse();
+        assertThat(cache.snapshot(manager).authorities()).doesNotContain(USER_AUTHORIZATION_VIEW);
+    }
+
+    private void authorizePositions(PositionCatalog.Definition... profiles) {
+        var existing = cache.snapshot(admin).authorities();
+        Arrays.stream(profiles).flatMap(p -> p.permissions().stream()).distinct()
+                .filter(p -> !existing.contains(p)).forEach(p -> grant(admin, p, true));
+        login(admin);
     }
 
     @Test

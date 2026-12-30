@@ -14,7 +14,7 @@ public interface PositionAssignmentRepository extends JpaRepository<PositionAssi
             where a.tenantId = :tenant and a.membershipId in :members and a.revokedAt is null
               and a.validFrom <= :at and (a.expiresAt is null or a.expiresAt > :at)
               and a.kind <> DELEGATION
-            order by a.kind, a.validFrom, a.displayName
+            order by a.validFrom, a.displayName
             """)
     List<RosterEntry> roster(UUID tenant, List<UUID> members, java.time.LocalDateTime at);
 

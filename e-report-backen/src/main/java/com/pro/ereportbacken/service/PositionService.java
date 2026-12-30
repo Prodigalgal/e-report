@@ -43,8 +43,9 @@ public class PositionService {
         var profiles = catalog.available(target.getTenantId());
         List<Option> options = new ArrayList<>();
         boolean editable = !target.getId().equals(ctx.actor().getId()) && target.getStatus() == UserStatus.ACTIVE;
+        var targetScope = catalog.target(target);
         for (var p : profiles) {
-            if (!editable || p.manager() && target.getDepartmentId() == null) continue;
+            if (!editable || !targetScope.accepts(p)) continue;
             boolean direct = ctx.direct(p);
             var delegation = ctx.delegation(p);
             if (!direct && delegation == null) continue;
@@ -52,7 +53,7 @@ public class PositionService {
                     true, ctx.mayDelegate(p), p.permissions(),
                     direct ? p.permissions().stream().filter(name -> !p.actionScopes(name).isEmpty())
                             .map(name -> new ActionRange(name, PermissionCatalog.require(name).displayName(),
-                                    p.actionScopes(name))).toList() : List.of()));
+                                    p.actionScopes(name))).toList() : List.of(), p.summary()));
         }
         List<Assignment> rows = new ArrayList<>();
         List<Source> sources = new ArrayList<>();
@@ -71,15 +72,15 @@ public class PositionService {
             boolean revoke = ctx.mayRevoke(row);
             boolean upgrade = active && revoke && row.getKind() != Kind.DELEGATION && row.getParentId() == null
                     && ctx.has(USER_AUTHORIZATION_ADJUST) && profiles.stream().anyMatch(p ->
-                    p.id().equals(row.getProfileId()) && p.version() > row.getProfileVersion() && ctx.direct(p));
+                    p.id().equals(row.getProfileId()) && p.version() > row.getProfileVersion() && targetScope.accepts(p) && ctx.direct(p));
             rows.add(new Assignment(row.getId(), row.getProfileId(), row.getDisplayName(), row.getProfileVersion(),
                     row.getKind(), row.getScope(), row.selectedIds(), row.getValidFrom(), row.getExpiresAt(),
-                    active, revoke, upgrade));
+                    active, revoke, upgrade, catalog.summary(row)));
             if (row.getKind() != Kind.DELEGATION) {
                 for (var grant : resolved) sources.add(source(grant, row.getDisplayName() + " V" + row.getProfileVersion(), active));
             }
         }
-        var suggestions = profiles.stream().filter(p -> !p.manager() && p.permissions().size() >= 3
+        var suggestions = profiles.stream().filter(p -> !p.fixed() && p.permissions().size() >= 3
                 && atomic.containsAll(p.permissions()) && options.stream().anyMatch(o -> o.profileId().equals(p.id())))
                 .sorted(Comparator.comparingInt((Definition p) -> p.permissions().size()).reversed()).limit(3)
                 .map(p -> "现有原子权限覆盖「" + p.name() + "」，仅供核对，未自动任命").toList();
@@ -172,8 +173,6 @@ public class PositionService {
             next = prepare(ctx, cmd, profile, old, now);
             for (var row : existing) {
                 if (row == old || !row.current(now)) continue;
-                if (row.getKind() == Kind.PRIMARY && next.getKind() == Kind.PRIMARY)
-                    throw new IllegalArgumentException("已有主岗位，请先撤销或选择兼任");
                 if (row.getProfileId().equals(profile.id()) && (row.getKind() == Kind.DELEGATION) ==
                         (next.getKind() == Kind.DELEGATION))
                     throw new IllegalArgumentException("已存在该岗位或委派，请先核对原有记录");
@@ -216,15 +215,16 @@ public class PositionService {
         row.setProfileCode(profile.code());
         row.setProfileVersion(profile.version());
         row.setDisplayName(profile.name());
-        row.setKind(old == null ? cmd.kind() : old.getKind());
+        // 兼容 081 表和旧客户端。普通岗位同级，期限仅由 expiresAt 决定。
+        boolean delegate = cmd.action() == Action.DELEGATE;
+        if (cmd.kind() != null && delegate != (cmd.kind() == Kind.DELEGATION)) throw denied();
+        row.setKind(delegate ? Kind.DELEGATION : Kind.SECONDARY);
         row.setIssuedBy(ctx.actor().getId());
         row.setValidFrom(now);
         row.setExpiresAt(old == null ? cmd.expiresAt() : old.getExpiresAt());
         row.setReason(cmd.reason().trim());
-        boolean delegate = cmd.action() == Action.DELEGATE;
-        if (row.getKind() == null || delegate != (row.getKind() == Kind.DELEGATION)
-                || profile.manager() && target.getDepartmentId() == null) throw denied();
-        if (row.getExpiresAt() == null && row.getKind() == Kind.TEMPORARY
+        if (!catalog.target(target).accepts(profile)) throw denied();
+        if (row.getExpiresAt() == null && cmd.kind() == Kind.TEMPORARY
                 || row.getExpiresAt() != null && !row.getExpiresAt().isAfter(now))
             throw new IllegalArgumentException("临时岗位需要有效截止时间，且授权不能已过期");
         String scope = old == null ? cmd.scope() : old.getScope();
