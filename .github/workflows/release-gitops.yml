@@ -54,7 +54,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || inputs.source_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
       - name: 等待并核对五条构建流水线的不可变制品
@@ -125,7 +125,7 @@ jobs:
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
       - name: 等待 Argo CD 部署及测试站真实就绪
@@ -168,7 +168,7 @@ jobs:
           ref: main
           path: config
           ssh-key: ${{ secrets.CONFIG_REPO_DEPLOY_KEY }}
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24.19.0
       - name: 确认测试候选的两款 APK 和签名 OTA 完整一致
