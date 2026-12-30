@@ -39,6 +39,9 @@ public class WorkOrderOrganizationTransfer extends UuidV7Entity {
     @Column(nullable = false, length = 20)
     private WorkOrderOrganizationTransferStatus status = WorkOrderOrganizationTransferStatus.PENDING;
 
+    @Column(name = "previous_status_code", length = 40)
+    private String previousStatusCode;
+
     @Column(name = "expected_work_order_version", nullable = false)
     private Long expectedWorkOrderVersion;
 

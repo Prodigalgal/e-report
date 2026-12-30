@@ -11,8 +11,10 @@ const FALLBACK_TOKEN = Object.freeze({
 const STATUS_BY_LABEL = Object.freeze({
     已提交: 'SUBMITTED',
     待处理: 'SUBMITTED',
+    待领取: 'CLAIMABLE',
     已派单: 'ASSIGNED',
     处理中: 'IN_PROGRESS',
+    调拨待接收: 'PENDING_TRANSFER',
     待验收: 'PENDING_VERIFICATION',
     已解决: 'PENDING_VERIFICATION',
     已挂起: 'ON_HOLD',
@@ -41,6 +43,7 @@ export const durationBucketPresentation = (bucket) => (
 
 export function statusPresentation(workOrderOrStatus) {
     if (typeof workOrderOrStatus === 'object' && workOrderOrStatus !== null) {
+        if (workOrderOrStatus.phaseCode === 'CLAIMABLE') return presentation.statuses.CLAIMABLE;
         if (workOrderOrStatus.phaseCode === 'PENDING_ACCEPTANCE'
                 || workOrderOrStatus.phaseCode === 'REASSIGNING') {
             return presentation.statuses.ASSIGNED;

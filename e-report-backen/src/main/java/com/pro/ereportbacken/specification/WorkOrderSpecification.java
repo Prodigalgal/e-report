@@ -4,6 +4,10 @@ import java.util.UUID;
 
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO;
 import com.pro.ereportbacken.model.pojo.WorkOrder;
+import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationTransfer;
+import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationRelationType;
+import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationTransferStatus;
+import com.pro.ereportbacken.model.pojo.WorkOrderStatus;
 import com.pro.ereportbacken.model.pojo.WorkOrderDepartmentParticipation;
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO.ScopeRule;
 import com.pro.ereportbacken.model.pojo.WorkOrderType;
@@ -165,7 +169,9 @@ public class WorkOrderSpecification {
                     accessPredicates.add(criteriaBuilder.and(
                             criteriaBuilder.equal(root.get("reportType"), type),
                             buildOrganizationVisibilityPredicate(
-                                    root, query, criteriaBuilder, filterDTO.getTenantId(), orgUnitIds)
+                                    root, query, criteriaBuilder, filterDTO.getTenantId(), orgUnitIds,
+                                    filterDTO.getIncomingTransferOrgIds() == null ? java.util.Set.of()
+                                            : filterDTO.getIncomingTransferOrgIds().getOrDefault(type, java.util.Set.of()))
                     ));
                 }
             });
@@ -280,7 +286,7 @@ public class WorkOrderSpecification {
             CriteriaQuery<?> query,
             CriteriaBuilder criteriaBuilder,
             UUID tenantId,
-            java.util.Set<UUID> orgUnitIds) {
+            java.util.Set<UUID> orgUnitIds, java.util.Set<UUID> decisionOrgs) {
         Subquery<UUID> retainedOrganization = query.subquery(UUID.class);
         Root<com.pro.ereportbacken.model.pojo.WorkOrderOrganizationParticipation> participation =
                 retainedOrganization.from(
@@ -290,6 +296,9 @@ public class WorkOrderSpecification {
                 criteriaBuilder.equal(participation.get("tenantId"), tenantId),
                 criteriaBuilder.equal(participation.get("workOrderId"), root.get("id")),
                 participation.get("orgUnitId").in(orgUnitIds),
+                criteriaBuilder.or(criteriaBuilder.notEqual(participation.get("relationType"),
+                                WorkOrderOrganizationRelationType.PENDING_TRANSFER_TARGET),
+                        decisionOrgs.isEmpty() ? criteriaBuilder.disjunction() : participation.get("orgUnitId").in(decisionOrgs)),
                 criteriaBuilder.isTrue(participation.get("active"))
         );
         return criteriaBuilder.or(
@@ -443,6 +452,25 @@ public class WorkOrderSpecification {
         return criteriaBuilder.or(queuePredicates.toArray(new Predicate[0]));
     }
 
+    private static Predicate incomingTransfers(Root<WorkOrder> root, CriteriaQuery<?> query,
+                                               CriteriaBuilder cb, WorkOrderFilterDTO filter) {
+        if (filter.getIncomingTransferOrgIds() == null || filter.getIncomingTransferOrgIds().isEmpty())
+            return cb.disjunction();
+        Subquery<UUID> pending = query.subquery(UUID.class);
+        Root<WorkOrderOrganizationTransfer> transfer = pending.from(WorkOrderOrganizationTransfer.class);
+        List<Predicate> targets = new ArrayList<>();
+        filter.getIncomingTransferOrgIds().forEach((type, ids) -> {
+            if (!ids.isEmpty()) targets.add(cb.and(cb.equal(root.get("reportType"), type),
+                    transfer.get("targetOrgUnitId").in(ids)));
+        });
+        pending.select(transfer.get("id")).where(
+                cb.equal(transfer.get("tenantId"), filter.getTenantId()),
+                cb.equal(transfer.get("workOrderId"), root.get("id")),
+                cb.equal(transfer.get("status"), WorkOrderOrganizationTransferStatus.PENDING),
+                cb.or(targets.toArray(Predicate[]::new)));
+        return cb.and(cb.equal(root.get("statusCode"), WorkOrderStatus.PENDING_TRANSFER.getCode()), cb.exists(pending));
+    }
+
     private static Predicate buildQueueOptionPredicate(Root<WorkOrder> root,
                                                        CriteriaQuery<?> query,
                                                        CriteriaBuilder criteriaBuilder,
@@ -451,12 +479,15 @@ public class WorkOrderSpecification {
         String queue = requestedQueue.toUpperCase(Locale.ROOT);
         UUID membershipId = filterDTO.getAccessMembershipId();
         return switch (queue) {
-            case "CLAIMABLE" -> buildClaimablePredicate(root, query, criteriaBuilder);
-            case "ASSIGNED_TO_ME" -> membershipId == null ? criteriaBuilder.disjunction() :
+            case "INCOMING_TRANSFER" -> incomingTransfers(root, query, criteriaBuilder, filterDTO);
+            case "CLAIMABLE" -> criteriaBuilder.or(buildClaimablePredicate(root, query, criteriaBuilder),
+                    incomingTransfers(root, query, criteriaBuilder, filterDTO));
+            case "ASSIGNED_TO_ME" -> membershipId == null ? criteriaBuilder.disjunction() : criteriaBuilder.and(
+                    criteriaBuilder.notEqual(root.get("statusCode"), WorkOrderStatus.PENDING_TRANSFER.getCode()),
                     buildAssignmentRelationshipPredicate(
                             root, query, criteriaBuilder, filterDTO.getTenantId(), membershipId,
                             com.pro.ereportbacken.model.pojo.AssignmentState.PENDING_ACCEPTANCE,
-                            com.pro.ereportbacken.model.pojo.AssignmentSlot.PENDING);
+                            com.pro.ereportbacken.model.pojo.AssignmentSlot.PENDING));
             case "PROCESSING_BY_ME" -> membershipId == null ? criteriaBuilder.disjunction() : criteriaBuilder.and(
                     root.get("statusCode").in(
                             com.pro.ereportbacken.model.pojo.WorkOrderStatus.IN_PROGRESS.getCode(),

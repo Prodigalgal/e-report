@@ -3,6 +3,7 @@ package com.pro.ereportbacken.model.pojo;
 import java.util.Arrays;
 
 public enum WorkOrderStatus {
+    PENDING_TRANSFER("调拨待接收", "调拨待接收"),
     SUBMITTED("已提交", "待处理"),
     IN_PROGRESS("处理中", "处理中"),
     PENDING_VERIFICATION("待验收", "已解决"),
@@ -45,7 +46,9 @@ public enum WorkOrderStatus {
         if (nextStatus == null || this == nextStatus) {
             return nextStatus != null;
         }
+        if (nextStatus == PENDING_TRANSFER) return canRequestTransfer();
         return switch (this) {
+            case PENDING_TRANSFER -> nextStatus.canRequestTransfer();
             case SUBMITTED -> nextStatus == IN_PROGRESS
                     || nextStatus == PENDING_VERIFICATION
                     || nextStatus == CANCELLED;
@@ -57,6 +60,10 @@ public enum WorkOrderStatus {
             case ON_HOLD -> nextStatus == IN_PROGRESS || nextStatus == SUBMITTED || nextStatus == CANCELLED;
             case CLOSED, CANCELLED -> false;
         };
+    }
+
+    public boolean canRequestTransfer() {
+        return this == SUBMITTED || this == IN_PROGRESS || this == ON_HOLD;
     }
 
     public static WorkOrderStatus fromValue(String value) {

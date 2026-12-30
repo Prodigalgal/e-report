@@ -16,9 +16,11 @@ import java.util.UUID;
 public class UserOrganizationMoveAuthorizationPlanner {
 
     private final AuthorizationAdministrationService authorizationAdministrationService;
+    private final PositionService positions;
 
     public UserOrganizationMoveAuthorizationPlanner(
-            AuthorizationAdministrationService authorizationAdministrationService) {
+            AuthorizationAdministrationService authorizationAdministrationService, PositionService positions) {
+        this.positions = positions;
         this.authorizationAdministrationService = authorizationAdministrationService;
     }
 
@@ -28,8 +30,9 @@ public class UserOrganizationMoveAuthorizationPlanner {
                     "调整所属组织必须选择授权处理策略：保留全部或撤销全部可撤销授权。");
         }
         UserAuthorizationViewDTO authorization = authorizationAdministrationService.view(user.getId());
+        var impact = positions.previewMove(user, strategy == UserOrganizationMoveStrategy.REVOKE_ALL);
         if (strategy == UserOrganizationMoveStrategy.KEEP) {
-            return new Plan(authorization, List.of());
+            return new Plan(authorization, List.of(), impact);
         }
         List<AuthorizationOperationRequestDTO> operations = authorization.grants().stream()
                 .filter(grant -> grant.status() == PermissionGrantStatus.ACTIVE)
@@ -46,7 +49,11 @@ public class UserOrganizationMoveAuthorizationPlanner {
                         null,
                         "用户调整所属组织时按策略撤销授权"))
                 .toList();
-        return new Plan(authorization, operations);
+        return new Plan(authorization, operations, impact);
+    }
+
+    void revokePositions(User user, Plan plan) {
+        positions.revokeForMove(user, plan.positions());
     }
 
     private boolean isSystemManaged(GrantIssuerType issuerType) {
@@ -57,7 +64,8 @@ public class UserOrganizationMoveAuthorizationPlanner {
 
     public record Plan(
             UserAuthorizationViewDTO currentAuthorization,
-            List<AuthorizationOperationRequestDTO> operations
+            List<AuthorizationOperationRequestDTO> operations,
+            PositionService.MoveImpact positions
     ) {
         public Plan {
             operations = List.copyOf(operations);

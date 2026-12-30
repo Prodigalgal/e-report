@@ -28,8 +28,10 @@ const fallbackTone: PresentationTone = {
 const statusByLabel: Record<string, string> = {
   已提交: 'SUBMITTED',
   待处理: 'SUBMITTED',
+  待领取: 'CLAIMABLE',
   已派单: 'ASSIGNED',
   处理中: 'IN_PROGRESS',
+  调拨待接收: 'PENDING_TRANSFER',
   待验收: 'PENDING_VERIFICATION',
   已解决: 'PENDING_VERIFICATION',
   已挂起: 'ON_HOLD',
@@ -61,6 +63,7 @@ export function statusPresentation(workOrderOrStatus?: {
   phaseCode?: string;
 } | string) {
   if (typeof workOrderOrStatus === 'object' && workOrderOrStatus) {
+    if (workOrderOrStatus.phaseCode === 'CLAIMABLE') return presentation.statuses.CLAIMABLE;
     if (workOrderOrStatus.phaseCode === 'PENDING_ACCEPTANCE' || workOrderOrStatus.phaseCode === 'REASSIGNING') {
       return presentation.statuses.ASSIGNED;
     }

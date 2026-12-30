@@ -5,6 +5,7 @@ const statusLabels: Record<string, string> = {
   SUBMITTED: '已提交',
   ASSIGNED: '已派单',
   IN_PROGRESS: '处理中',
+  PENDING_TRANSFER: '调拨待接收',
   PENDING_VERIFICATION: '待验收',
   ON_HOLD: '已挂起',
   CLOSED: '已闭环',

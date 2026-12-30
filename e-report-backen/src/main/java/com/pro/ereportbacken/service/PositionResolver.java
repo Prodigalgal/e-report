@@ -38,6 +38,13 @@ public class PositionResolver {
             if (row.getKind() == PositionAssignment.Kind.DELEGATION || !valid(row, holder, now)) continue;
             all.addAll(resolve(row, holder));
         }
+        // Filter before token restriction so a narrow token cannot shed the field role but retain old dispatch rights.
+        if (!base.isBaselineAdministrator(now) && all.stream().anyMatch(
+                grant -> grant.origin() == UserAuthorizationSnapshot.Origin.FIELD_WORKER && grant.activeAt(now))) {
+            all.removeIf(grant -> grant.scope() == DataScope.LEGACY
+                    && (grant.permissionName().endsWith(":assignment:create")
+                    || grant.permissionName().endsWith(":assignment:reassign")));
+        }
         return new UserAuthorizationSnapshot(base.membershipId(), base.tenantId(), base.orgUnitId(),
                 base.authorizationVersion(), base.username(), base.systemKey(), base.status(), all);
     }
@@ -53,7 +60,9 @@ public class PositionResolver {
         if (row.getDepartmentId() != null && departments.findByTenantIdAndId(tenant, row.getDepartmentId())
                 .filter(d -> d.getStatus() == DepartmentStatus.ACTIVE && d.getOrgUnitId().equals(row.getOrgUnitId()))
                 .isEmpty()) return false;
-        if (!catalog.validForHolder(row, holder)) return false;
+        if (!catalog.validForHolder(row, holder)
+                || !hierarchy.activeOrganization(tenant, issuer.getOrgUnitId())
+                || !hierarchy.activeOrganization(tenant, holder.getOrgUnitId())) return false;
         if (row.getParentId() != null) {
             var parent = assignments.findByTenantIdAndId(tenant, row.getParentId()).orElse(null);
             return parent != null && parent.getKind() == PositionAssignment.Kind.DELEGATION
@@ -88,14 +97,19 @@ public class PositionResolver {
     }
 
     public List<EffectivePermissionGrant> resolve(PositionAssignment row, User user) {
+        if (!hierarchy.activeOrganization(user.getTenantId(), user.getOrgUnitId())) return List.of();
         var scopes = new EnumMap<DataScope, Set<UUID>>(DataScope.class);
         var result = new ArrayList<EffectivePermissionGrant>();
+        var origin = PositionCatalog.origin(row);
+        // 同样收紧升级前签发的提单员委派和下游任职，无须重写历史记录。
+        boolean reporterOnly = PositionCatalog.reporterOnly(row.getRules().stream()
+                .map(PositionAssignment.Rule::getPermissionName).toList());
         for (var rule : row.getRules()) {
-            var scope = rule.getDataScope();
+            var scope = reporterOnly ? DataScope.REPORTER : rule.getDataScope();
             var ids = scopes.computeIfAbsent(scope, s -> resolveIds(s, user, row.selectedIds()));
             if (ids.isEmpty()) return List.of();
             result.add(new EffectivePermissionGrant(row.getId(), rule.getPermissionName(), false,
-                    row.getValidFrom(), row.getExpiresAt(), scope, ids));
+                    row.getValidFrom(), row.getExpiresAt(), scope, ids, origin));
         }
         return result;
     }
@@ -105,11 +119,11 @@ public class PositionResolver {
         return switch (scope) {
             case SELF, REPORTER, PARTICIPANT -> Set.of(user.getId());
             case ORGANIZATION -> Set.of(org);
-            case ORGANIZATION_TREE -> hierarchy.descendantIds(tenant, org);
-            case SPECIFIED_ORGANIZATIONS -> hierarchy.descendantIds(tenant, org).containsAll(selected)
+            case ORGANIZATION_TREE -> hierarchy.activeDescendantIds(tenant, org);
+            case SPECIFIED_ORGANIZATIONS -> hierarchy.activeDescendantIds(tenant, org).containsAll(selected)
                     ? selected : Set.of();
             case SPECIFIED_DEPARTMENTS -> {
-                var permitted = hierarchy.descendantIds(tenant, org);
+                var permitted = hierarchy.activeDescendantIds(tenant, org);
                 var rows = departments.findByTenantIdAndIdIn(tenant, selected);
                 yield rows.size() == selected.size() && rows.stream().allMatch(d ->
                         permitted.contains(d.getOrgUnitId()) && d.getStatus() == DepartmentStatus.ACTIVE)

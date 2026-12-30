@@ -3,6 +3,7 @@ package com.pro.ereportbacken.service;
 import com.pro.ereportbacken.model.pojo.*;
 import com.pro.ereportbacken.repository.*;
 import com.pro.ereportbacken.security.DataScope;
+import com.pro.ereportbacken.security.UserAuthorizationSnapshot.Origin;
 import com.pro.ereportbacken.security.PermissionCatalog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -70,7 +71,7 @@ public class PositionCatalog {
                     && !p.contains(":self-") && !p.endsWith(":cancel") && !p.endsWith(":audit:view"));
         }
         public List<String> actionScopes(String permission) {
-            if (fixed() || !permissions.contains(permission)) return List.of();
+            if (fixed() || !permissions.contains(permission) || reporterOnly(permissions)) return List.of();
             var base = scopeFor(this, permission, "DEFAULT");
             if (permission.endsWith(":report") || permission.endsWith(":withdraw")
                     || permission.contains(":verification:reporter-") || base == DataScope.PARTICIPANT)
@@ -126,8 +127,8 @@ public class PositionCatalog {
 
     // 管理岗位只组合已接入范围判定的动作。系统账号基线、逐项转授权和系统配置不随岗位发放。
     private static final List<Definition> STANDARD = List.of(
-            standard(CITY, "市公司管理员", "本市及下属县公司 · 人员资料、授权查看、工单调度、验收、审计和导出"),
-            standard(COUNTY, "县公司管理员", "仅本县公司 · 人员资料、授权查看、工单调度、验收、审计和导出"),
+            standard(CITY, "市公司管理员", "本市及下属县公司 · 人员资料、授权查看、工单调度、跨组织移交、验收、审计和导出"),
+            standard(COUNTY, "县公司管理员", "仅本县公司 · 人员资料、授权查看、工单调度、跨组织移交、验收、审计和导出"),
             standard(TIETONG, "铁通管理员", "本部门及下级人员 · 协作处理工单，按责任部门调度、验收和导出"),
             standard(RESIDENTIAL, "驻地网管理员", "本部门及下级人员 · 提单，按提单部门验收、审计和导出"),
             standard(INSTALLER, "装维人员", "处理箱门未关工单，提交并跟踪本人网络故障和破损箱体更换工单"),
@@ -145,7 +146,10 @@ public class PositionCatalog {
             keys.addAll(Set.of(ALL_AUDITORS, ALL_VERIFIERS, WORK_ORDER_EXPORTER));
         }
         switch (code) {
-            case CITY, COUNTY -> keys.add(ALL_DISPATCHERS);
+            case CITY, COUNTY -> {
+                keys.add(ALL_DISPATCHERS);
+                workOrderEntries().forEach(entry -> names.addAll(entry.transferCoordinatorPermissions()));
+            }
             case NETWORK -> keys.addAll(Set.of(ALL_DISPATCHERS, ALL_CONTROLLERS));
             case TIETONG -> keys.addAll(Set.of(ALL_WORKERS, ALL_DISPATCHERS, "PROFILE_BOX_DOOR_OPEN_WORKER"));
             case RESIDENTIAL -> keys.add(ALL_REPORTERS);
@@ -160,7 +164,17 @@ public class PositionCatalog {
         }
         if (!keys.isEmpty()) throw new IllegalStateException("岗位组件缺失 " + keys);
         return new Definition(UUID.nameUUIDFromBytes(("position/" + code).getBytes(StandardCharsets.UTF_8)),
-                code, name, 1, List.copyOf(names), true, summary);
+                code, name, CITY.equals(code) || COUNTY.equals(code) ? 2 : 1, List.copyOf(names), true, summary);
+    }
+
+    static Origin origin(PositionAssignment row) {
+        if (row.getParentId() != null) return Origin.OTHER;
+        return STANDARD.stream().filter(p -> p.id().equals(row.getProfileId())).findFirst()
+                .map(p -> switch (p.code()) {
+                    case CITY, COUNTY -> Origin.COMPANY_ADMINISTRATOR;
+                    case INSTALLER, MAINTAINER -> Origin.FIELD_WORKER;
+                    default -> Origin.OTHER;
+                }).orElse(Origin.OTHER);
     }
 
     String summary(PositionAssignment row) {
@@ -173,12 +187,20 @@ public class PositionCatalog {
                 .map(p -> target(holder).accepts(p)).orElse(true);
     }
 
+    // 仅含提单动作的模板不因指定受托人所在部门而扩大工单读取范围。
+    static boolean reporterOnly(Collection<String> permissions) {
+        return permissions.stream().anyMatch(p -> p.contains(":verification:reporter-"))
+                && permissions.stream().allMatch(p -> PermissionCatalog.workOrderEntries().stream()
+                        .anyMatch(entry -> entry.frontlinePermissions().contains(p)));
+    }
+
     public static DataScope scopeFor(Definition profile, String permission, String selection) {
         if (permission.endsWith(":report") || permission.endsWith(":withdraw")
                 || permission.contains(":verification:reporter-")) return DataScope.REPORTER;
         if (permission.endsWith(":response:submit") || permission.endsWith(":hold") || permission.endsWith(":resume")
                 || permission.endsWith(":assignment:accept") || permission.endsWith(":assignment:reject"))
             return DataScope.PARTICIPANT;
+        if (!profile.fixed() && reporterOnly(profile.permissions())) return DataScope.REPORTER;
         if (!"DEFAULT".equals(selection)) return DataScope.valueOf(selection);
         if (profile.fixed()) {
             if (CITY.equals(profile.code())) return DataScope.ORGANIZATION_TREE;

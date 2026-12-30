@@ -63,12 +63,12 @@ public class DepartmentService {
     public List<DepartmentDTO> findAccessible() {
         UUID tenantId = tenantContext.requireTenantId();
         Set<UUID> organizationIds = scopeAuthorizationService.hasTenantPrincipal()
-                ? scopeAuthorizationService.accessFor(
+                ? scopeAuthorizationService.departmentDirectoryOrganizations(
                         PermissionCatalog.DEPARTMENT_VIEW,
                         PermissionCatalog.USER_MANAGE_VIEW,
                         PermissionCatalog.USER_MANAGE_CREATE,
                         PermissionCatalog.USER_MANAGE_DEPARTMENT_MOVE,
-                        PermissionCatalog.USER_IMPORT_TEMPLATE_DOWNLOAD).orgUnitIds()
+                        PermissionCatalog.USER_IMPORT_TEMPLATE_DOWNLOAD)
                 : hierarchyService.allIds(tenantId);
         if (organizationIds.isEmpty()) {
             return List.of();

@@ -634,7 +634,7 @@ export default function AdminUserDetailScreen() {
                 <Text style={{ color: organizationMoveStrategy === 'KEEP' ? colors.warning : colors.muted }}>
                   {organizationMoveStrategy === 'KEEP'
                     ? '原子权限保持不变，数据视野将按新的所属组织重新计算。'
-                    : '当前没有需要调整的授权。'}
+                    : '当前没有需要撤销的直接授权。'}
                 </Text>
               ) : organizationMoveChanges.map((change, index) => {
                 const snapshot = change.after || change.before;

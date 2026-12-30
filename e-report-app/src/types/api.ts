@@ -1,6 +1,6 @@
 export type WorkOrderType = 'NETWORK_FAULT' | 'BOX_DOOR_OPEN' | 'DAMAGED_BOX_REPLACEMENT';
 export type MaterialCategory = 'OPTICAL_CABLE' | 'JOINT_BOX' | 'SPLITTER';
-export type WorkOrderStatusCode = 'SUBMITTED' | 'IN_PROGRESS' | 'PENDING_VERIFICATION' | 'ON_HOLD' | 'CLOSED' | 'CANCELLED';
+export type WorkOrderStatusCode = 'SUBMITTED' | 'IN_PROGRESS' | 'PENDING_TRANSFER' | 'PENDING_VERIFICATION' | 'ON_HOLD' | 'CLOSED' | 'CANCELLED';
 export type WorkOrderPriority = 'URGENT' | 'HIGH' | 'ROUTINE' | 'LOW';
 export type WorkOrderSlaStage = 'CLAIM' | 'ASSIGNMENT_ACCEPTANCE' | 'RESPONSE' | 'VERIFICATION' | 'REWORK' | 'COMPLETED';
 export type WorkOrderSlaRiskLevel = 'NORMAL' | 'DUE_SOON' | 'BREACHED' | 'PAUSED' | 'COMPLETED';

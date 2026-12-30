@@ -4,7 +4,6 @@ import com.pro.ereportbacken.time.UtcTime;
 import java.util.UUID;
 
 import com.pro.ereportbacken.model.dto.CurrentUserUpdateRequestDTO;
-import com.pro.ereportbacken.model.dto.AuthorizationOperationRequestDTO;
 import com.pro.ereportbacken.model.dto.AuthorizationPlanRequestDTO;
 import com.pro.ereportbacken.model.dto.UserCreateRequestDTO;
 import com.pro.ereportbacken.model.dto.UserResponseDTO;
@@ -385,8 +384,11 @@ public class UserService {
     private void applyOrganizationMoveAuthorizationStrategy(User user,
                                                              UUID targetOrgUnitId,
                                                              UserOrganizationMoveStrategy strategy) {
-        List<AuthorizationOperationRequestDTO> operations = organizationMoveAuthorizationPlanner
-                .prepare(user, targetOrgUnitId, strategy).operations();
+        var move = organizationMoveAuthorizationPlanner.prepare(user, targetOrgUnitId, strategy);
+        if (strategy == UserOrganizationMoveStrategy.REVOKE_ALL) {
+            organizationMoveAuthorizationPlanner.revokePositions(user, move);
+        }
+        var operations = move.operations();
         if (operations.isEmpty()) {
             return;
         }

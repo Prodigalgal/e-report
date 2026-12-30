@@ -39,3 +39,8 @@ test('Android SLA 摘要只表达一次风险并隐藏已结束时限', () => {
   );
   assert.equal(formatSlaSummary({ slaStage: 'COMPLETED', statusCode: 'CLOSED' }), null);
 });
+
+test('接收前显示调拨待接收，接收后进入待领取', () => {
+  assert.equal(statusDisplayLabel({ statusCode: 'PENDING_TRANSFER', phaseCode: 'PENDING_TRANSFER' }), '调拨待接收');
+  assert.equal(statusDisplayLabel({ statusCode: 'SUBMITTED', phaseCode: 'CLAIMABLE' }), '待领取');
+});

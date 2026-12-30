@@ -24,6 +24,7 @@ const STATUS_FILTERS = [
   { label: '全部状态', value: '' },
   { label: '已提交', value: 'SUBMITTED' },
   { label: '处理中', value: 'IN_PROGRESS' },
+  { label: '调拨待接收', value: 'PENDING_TRANSFER' },
   { label: '待验收', value: 'PENDING_VERIFICATION' },
   { label: '已挂起', value: 'ON_HOLD' },
   { label: '已闭环', value: 'CLOSED' },
@@ -31,7 +32,8 @@ const STATUS_FILTERS = [
 ] as const;
 const QUEUE_FILTERS = [
   { label: '全部工单', value: '' },
-  { label: '可接单', value: 'CLAIMABLE' },
+  { label: '待领取', value: 'CLAIMABLE' },
+  { label: '待我方接收的调拨', value: 'INCOMING_TRANSFER' },
   { label: '待我接收', value: 'ASSIGNED_TO_ME' },
   { label: '我的处理中', value: 'PROCESSING_BY_ME' },
   { label: '待我验收', value: 'PENDING_VERIFICATION' },

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useRouter } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { ActivityIndicator, Text, View } from 'react-native';
 
@@ -22,10 +23,11 @@ import { formatDateTime } from '@/utils/format';
 type DialogState = { type: 'create' } | { type: 'accept' | 'reject' | 'cancel'; transfer: WorkOrderTransfer } | null;
 
 const STATUS_LABELS: Record<WorkOrderTransfer['status'], string> = {
-  PENDING: '待目标组织确认', ACCEPTED: '已接受', REJECTED: '已拒绝', CANCELLED: '已撤销',
+  PENDING: '调拨待接收', ACCEPTED: '已接收', REJECTED: '已驳回', CANCELLED: '已撤销',
 };
 
 export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOrder: WorkOrder; onChanged: () => Promise<unknown> }) {
+  const router = useRouter();
   const queryClient = useQueryClient();
   const [dialog, setDialog] = useState<DialogState>(null);
   const [targetOrgUnitId, setTargetOrgUnitId] = useState('');
@@ -55,9 +57,12 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
     onSuccess: async () => {
       setDialog(null);
       setComment('');
+      const rejected = dialog?.type === 'reject';
+      if (rejected) router.replace({ pathname: '/search', params: { queue: 'INCOMING_TRANSFER' } });
       await Promise.all([
-        onChanged(),
-        queryClient.invalidateQueries({ queryKey: ['work-order-transfers', workOrder.id] }),
+        rejected ? queryClient.invalidateQueries({ queryKey: ['work-order', workOrder.id], refetchType: 'none' }) : onChanged(),
+        queryClient.invalidateQueries({ queryKey: ['work-order-search'] }),
+        queryClient.invalidateQueries({ queryKey: ['work-order-transfers', workOrder.id], refetchType: rejected ? 'none' : 'active' }),
         queryClient.invalidateQueries({ queryKey: ['work-orders'] }),
       ]);
     },
@@ -73,11 +78,11 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
   return (
     <>
       <Card style={{ gap: 10 }}>
-        <SectionHeader title="组织移交" subtitle="完整移交后原组织保留查看权" />
-        {canCreate && <AppButton title="发起完整移交" variant="secondary" onPress={() => openDialog({ type: 'create' })} />}
+        <SectionHeader title="跨组织调拨" subtitle="管理员接收后转入目标组织待领取，驳回或撤销后恢复原状态和处理人" />
+        {canCreate && <AppButton title="发起调拨" variant="secondary" onPress={() => openDialog({ type: 'create' })} />}
         {transfersQuery.isLoading && <ActivityIndicator color={colors.primary} />}
-        {!!transfersQuery.error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(transfersQuery.error, '加载移交记录失败。')}</Text>}
-        {transfersQuery.data?.length === 0 && <Text style={{ color: colors.muted }}>暂无组织移交记录。</Text>}
+        {!!transfersQuery.error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(transfersQuery.error, '加载调拨记录失败。')}</Text>}
+        {transfersQuery.data?.length === 0 && <Text style={{ color: colors.muted }}>暂无跨组织调拨记录。</Text>}
         {transfersQuery.data?.map((transfer) => (
           <View key={transfer.id} style={{ gap: 7, borderTopWidth: 1, borderTopColor: colors.border, paddingTop: 10 }}>
             <Text style={{ color: colors.text, fontWeight: '900' }}>{transfer.sourceOrgUnitName} → {transfer.targetOrgUnitName}</Text>
@@ -86,8 +91,8 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
             <Text style={{ color: colors.muted, fontSize: 12 }}>申请时间：{formatDateTime(transfer.requestedAt)}</Text>
             {!!transfer.decisionComment && <Text style={{ color: colors.text }}>处理意见：{transfer.decisionComment}</Text>}
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-              {transfer.allowedActions.includes('ACCEPT') && <AppButton title="接受移交" onPress={() => openDialog({ type: 'accept', transfer })} />}
-              {transfer.allowedActions.includes('REJECT') && <AppButton title="拒绝移交" variant="secondary" onPress={() => openDialog({ type: 'reject', transfer })} />}
+              {transfer.allowedActions.includes('ACCEPT') && <AppButton title="接收调拨" onPress={() => openDialog({ type: 'accept', transfer })} />}
+              {transfer.allowedActions.includes('REJECT') && <AppButton title="驳回调拨" variant="secondary" onPress={() => openDialog({ type: 'reject', transfer })} />}
               {transfer.allowedActions.includes('CANCEL') && <AppButton title="撤销申请" variant="secondary" onPress={() => openDialog({ type: 'cancel', transfer })} />}
             </View>
           </View>
@@ -96,17 +101,17 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
 
       <EditModal
         visible={Boolean(dialog)}
-        title={dialog?.type === 'create' ? '发起工单完整移交' : dialog?.type === 'accept' ? '接受完整移交' : dialog?.type === 'reject' ? '拒绝完整移交' : '撤销移交申请'}
+        title={dialog?.type === 'create' ? '发起工单调拨' : dialog?.type === 'accept' ? '接收调拨' : dialog?.type === 'reject' ? '驳回调拨' : '撤销调拨申请'}
         primaryActionLabel="确认提交"
         onPrimaryAction={() => mutation.mutate()}
         onClose={() => setDialog(null)}
         working={mutation.isPending}
         primaryDisabled={!comment.trim() || (dialog?.type === 'create' && !targetOrgUnitId)}
       >
-        {!!mutation.error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(mutation.error, '组织移交操作失败，请刷新工单后重试。')}</Text>}
+        {!!mutation.error && <Text selectable style={{ color: colors.danger }}>{formatApiErrorMessage(mutation.error, '跨组织调拨操作失败，请刷新工单后重试。')}</Text>}
         {dialog?.type === 'create' ? (
           <>
-            <Text style={{ color: colors.warning }}>目标组织接受后，当前处理责任会撤销，工单回到目标组织待领取状态。</Text>
+            <Text style={{ color: colors.warning }}>目标组织管理员接收后，当前处理责任会撤销，工单回到目标组织待领取状态。</Text>
             {targetsQuery.isLoading ? <ActivityIndicator color={colors.primary} /> : (
               <SelectField
                 label="目标组织"
@@ -119,7 +124,7 @@ export function WorkOrderOrganizationTransfer({ workOrder, onChanged }: { workOr
           </>
         ) : <Text style={{ color: colors.muted }}>{dialog?.transfer.sourceOrgUnitName} → {dialog?.transfer.targetOrgUnitName}</Text>}
         <TextField
-          label={dialog?.type === 'create' ? '移交原因' : '处理意见'}
+          label={dialog?.type === 'create' ? '调拨原因' : dialog?.type === 'reject' ? '驳回原因' : '处理意见'}
           value={comment}
           onChangeText={setComment}
           multiline

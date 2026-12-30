@@ -71,6 +71,19 @@ public class OrganizationHierarchyService {
         return organization.parentId();
     }
 
+    public boolean activeOrganization(UUID tenantId, UUID orgUnitId) {
+        return organizationDirectoryCache.get(tenantId).orgUnits().stream()
+                .anyMatch(unit -> unit.id().equals(orgUnitId) && unit.status() == TenantStatus.ACTIVE);
+    }
+
+    // 岗位只沿启用的组织节点向下展开，历史目录及旧授权仍使用原组织树。
+    public Set<UUID> activeDescendantIds(UUID tenantId, UUID rootOrgUnitId) {
+        var active = organizationDirectoryCache.get(tenantId).orgUnits().stream()
+                .filter(unit -> unit.status() == TenantStatus.ACTIVE).toList();
+        if (active.stream().noneMatch(unit -> unit.id().equals(rootOrgUnitId))) return Set.of();
+        return descendantIds(rootOrgUnitId, childIds(active));
+    }
+
     public Set<UUID> descendantIds(UUID tenantId, UUID rootOrgUnitId) {
         Map<UUID, OrgUnitDTO> byId = byId(tenantId);
         if (!byId.containsKey(rootOrgUnitId)) {

@@ -99,3 +99,11 @@ databaseChangeLog:
       changes:
         - tagDatabase:
             tag: e-report-6.13.0
+  - include:
+      file: db/changelog/changes/2026-12-30-082-transfer-status.sql
+  - changeSet:
+      id: 2026-12-30-082-tag-6.16.0
+      author: e-report
+      changes:
+        - tagDatabase:
+            tag: e-report-6.16.0

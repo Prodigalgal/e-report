@@ -23,7 +23,6 @@ import com.pro.ereportbacken.repository.WorkOrderAssignmentRepository;
 import com.pro.ereportbacken.repository.WorkOrderEventRepository;
 import com.pro.ereportbacken.repository.WorkOrderOrganizationTransferRepository;
 import com.pro.ereportbacken.repository.WorkOrderRepository;
-import com.pro.ereportbacken.security.PermissionCatalog;
 import com.pro.ereportbacken.security.WorkOrderAccessPolicy;
 import com.pro.ereportbacken.security.WorkOrderAction;
 import jakarta.persistence.EntityNotFoundException;
@@ -49,7 +48,6 @@ public class WorkOrderOrganizationTransferService {
     private final WorkOrderEventRepository eventRepository;
     private final OrgUnitRepository orgUnitRepository;
     private final WorkOrderAccessPolicy accessPolicy;
-    private final UserAuthorizationCache authorizationCache;
     private final OrganizationHierarchyService hierarchyService;
     private final WorkOrderOrganizationParticipationService organizationParticipationService;
     private final WorkOrderDepartmentParticipationService departmentParticipationService;
@@ -63,7 +61,6 @@ public class WorkOrderOrganizationTransferService {
             WorkOrderEventRepository eventRepository,
             OrgUnitRepository orgUnitRepository,
             WorkOrderAccessPolicy accessPolicy,
-            UserAuthorizationCache authorizationCache,
             OrganizationHierarchyService hierarchyService,
             WorkOrderOrganizationParticipationService organizationParticipationService,
             WorkOrderDepartmentParticipationService departmentParticipationService,
@@ -75,7 +72,6 @@ public class WorkOrderOrganizationTransferService {
         this.eventRepository = eventRepository;
         this.orgUnitRepository = orgUnitRepository;
         this.accessPolicy = accessPolicy;
-        this.authorizationCache = authorizationCache;
         this.hierarchyService = hierarchyService;
         this.organizationParticipationService = organizationParticipationService;
         this.departmentParticipationService = departmentParticipationService;
@@ -88,6 +84,9 @@ public class WorkOrderOrganizationTransferService {
         WorkOrder workOrder = lockedWorkOrder(workOrderId);
         requireVersion(workOrder, request.expectedWorkOrderVersion());
         requireNonTerminal(workOrder);
+        if (!workOrder.lifecycleStatus().canRequestTransfer()) {
+            throw new IllegalStateException("调拨待接收或待验收的工单不能发起调拨。");
+        }
         accessPolicy.requireActionAccess(workOrder, WorkOrderAction.TRANSFER_CREATE);
         if (!transferRepository.findAllByTenantIdAndWorkOrderIdAndStatusOrderByRequestedAtAsc(
                 workOrder.getTenantId(), workOrderId, WorkOrderOrganizationTransferStatus.PENDING).isEmpty()) {
@@ -104,6 +103,9 @@ public class WorkOrderOrganizationTransferService {
         transfer.setSourceOrgUnitId(workOrder.getOwnerOrgId());
         transfer.setTargetOrgUnitId(target.getId());
         transfer.setStatus(WorkOrderOrganizationTransferStatus.PENDING);
+        transfer.setPreviousStatusCode(workOrder.getStatusCode());
+        workOrder.transitionTo(WorkOrderStatus.PENDING_TRANSFER);
+        workOrderRepository.saveAndFlush(workOrder);
         transfer.setExpectedWorkOrderVersion(workOrder.getVersion());
         transfer.setRequestedByMembershipId(operator.getId());
         transfer.setRequestedAt(UtcTime.now());
@@ -111,9 +113,9 @@ public class WorkOrderOrganizationTransferService {
         transfer = transferRepository.save(transfer);
         organizationParticipationService.recordPendingTransferTarget(
                 workOrder, target.getId(), operator.getId(), request.reason().trim());
-        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_REQUESTED, operator,
+        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_REQUESTED, transfer.getPreviousStatusCode(), operator,
                 "申请完整移交至" + target.getName() + "：" + request.reason().trim());
-        return toDTO(transfer, workOrder, operator);
+        return toDTO(transfer, workOrder);
     }
 
     @Transactional
@@ -125,12 +127,16 @@ public class WorkOrderOrganizationTransferService {
         requireNonTerminal(workOrder);
         WorkOrderOrganizationTransfer transfer = pendingTransfer(workOrder, transferId);
         requireVersion(workOrder, request.expectedWorkOrderVersion());
-        if (!Objects.equals(transfer.getExpectedWorkOrderVersion(), workOrder.getVersion())) {
+        // SLA breach recording can advance the version while the decision is pending.
+        // The command already matched the locked current version. Require the same owner and pending phase.
+        if (!Objects.equals(transfer.getSourceOrgUnitId(), workOrder.getOwnerOrgId())
+                || workOrder.lifecycleStatus() != WorkOrderStatus.PENDING_TRANSFER) {
             throw new IllegalStateException("工单已在移交申请后发生变化，请撤销后重新发起。");
         }
-        accessPolicy.requireActionAccess(workOrder, WorkOrderAction.TRANSFER_ACCEPT);
+        if (!accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_ACCEPT, transfer.getTargetOrgUnitId())) {
+            throw new AccessDeniedException("只有具备目标组织管理权限的管理员可以处理调拨。");
+        }
         User operator = accessPolicy.currentUserOrThrow();
-        requireTargetRepresentative(operator, transfer.getTargetOrgUnitId());
         OrgUnit target = requireActiveOrganization(workOrder.getTenantId(), transfer.getTargetOrgUnitId());
 
         LocalDateTime transferredAt = UtcTime.now();
@@ -141,18 +147,15 @@ public class WorkOrderOrganizationTransferService {
         workOrder.setResponsibleOrgId(target.getId());
         departmentParticipationService.changeResponsibleDepartment(
                 workOrder, null, operator.getId(), "跨组织完整移交");
-        if (workOrder.lifecycleStatus() == WorkOrderStatus.IN_PROGRESS
-                || workOrder.lifecycleStatus() == WorkOrderStatus.ON_HOLD) {
-            workOrder.transitionTo(WorkOrderStatus.SUBMITTED);
-            slaService.startClaim(workOrder, transferredAt);
-        }
+        workOrder.transitionTo(WorkOrderStatus.SUBMITTED);
+        slaService.startClaim(workOrder, transferredAt);
         WorkOrder saved = workOrderRepository.saveAndFlush(workOrder);
         organizationParticipationService.transferOwnership(
                 saved, previousOwner, target.getId(), operator.getId(), request.comment().trim());
         decide(transfer, WorkOrderOrganizationTransferStatus.ACCEPTED, operator, request.comment());
-        appendEvent(saved, WorkOrderEventType.ORGANIZATION_TRANSFER_ACCEPTED, operator,
+        appendEvent(saved, WorkOrderEventType.ORGANIZATION_TRANSFER_ACCEPTED, WorkOrderStatus.PENDING_TRANSFER.getCode(), operator,
                 "完整移交至" + target.getName() + "：" + request.comment().trim());
-        return toDTO(transfer, saved, operator);
+        return toDTO(transfer, saved);
     }
 
     @Transactional
@@ -163,14 +166,16 @@ public class WorkOrderOrganizationTransferService {
         requireNonTerminal(workOrder);
         WorkOrderOrganizationTransfer transfer = pendingTransfer(workOrder, transferId);
         requireVersion(workOrder, request.expectedWorkOrderVersion());
-        accessPolicy.requireActionAccess(workOrder, WorkOrderAction.TRANSFER_REJECT);
+        if (!accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_REJECT, transfer.getTargetOrgUnitId())) {
+            throw new AccessDeniedException("只有具备目标组织管理权限的管理员可以处理调拨。");
+        }
         User operator = accessPolicy.currentUserOrThrow();
-        requireTargetRepresentative(operator, transfer.getTargetOrgUnitId());
+        String previous = restoreStatus(workOrder, transfer);
         organizationParticipationService.endPendingTransferTarget(workOrder);
         decide(transfer, WorkOrderOrganizationTransferStatus.REJECTED, operator, request.comment());
-        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_REJECTED, operator,
+        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_REJECTED, previous, operator,
                 request.comment().trim());
-        return toDTO(transfer, workOrder, operator);
+        return toDTO(transfer, workOrder);
     }
 
     @Transactional
@@ -183,11 +188,12 @@ public class WorkOrderOrganizationTransferService {
         requireVersion(workOrder, request.expectedWorkOrderVersion());
         accessPolicy.requireActionAccess(workOrder, WorkOrderAction.TRANSFER_CANCEL);
         User operator = accessPolicy.currentUserOrThrow();
+        String previous = restoreStatus(workOrder, transfer);
         organizationParticipationService.endPendingTransferTarget(workOrder);
         decide(transfer, WorkOrderOrganizationTransferStatus.CANCELLED, operator, request.comment());
-        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_CANCELLED, operator,
+        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_CANCELLED, previous, operator,
                 request.comment().trim());
-        return toDTO(transfer, workOrder, operator);
+        return toDTO(transfer, workOrder);
     }
 
     @Transactional(readOnly = true)
@@ -196,22 +202,16 @@ public class WorkOrderOrganizationTransferService {
                         accessPolicy.currentTenantId(), workOrderId)
                 .orElseThrow(() -> new EntityNotFoundException("工单不存在：" + workOrderId));
         accessPolicy.requireReadAccess(workOrder);
-        User operator = accessPolicy.currentUserOrThrow();
         return transferRepository.findByTenantIdAndWorkOrderIdOrderByRequestedAtDesc(
                         workOrder.getTenantId(), workOrderId).stream()
-                .map(transfer -> toDTO(transfer, workOrder, operator))
+                .map(transfer -> toDTO(transfer, workOrder))
                 .toList();
     }
 
     @Transactional(readOnly = true)
     public List<WorkOrderTransferTargetDTO> targets() {
         User operator = accessPolicy.currentUserOrThrow();
-        Set<String> authorities = authorizationCache.snapshot(operator).authorities();
-        boolean allowed = PermissionCatalog.workOrderEntries().stream().anyMatch(entry ->
-                authorities.contains(entry.transferCreatePermission())
-                        || authorities.contains(entry.transferAcceptPermission())
-                        || authorities.contains(entry.transferRejectPermission()));
-        if (!allowed) {
+        if (!accessPolicy.canListTransferTargets()) {
             throw new AccessDeniedException("当前账号没有组织移交权限。");
         }
         return orgUnitRepository.findByTenantIdOrderByPathAsc(operator.getTenantId()).stream()
@@ -251,7 +251,7 @@ public class WorkOrderOrganizationTransferService {
         });
         transferRepository.saveAll(transfers);
         organizationParticipationService.endPendingTransferTarget(workOrder);
-        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_CANCELLED, effectiveOperator, normalizedReason);
+        appendEvent(workOrder, WorkOrderEventType.ORGANIZATION_TRANSFER_CANCELLED, workOrder.getStatusCode(), effectiveOperator, normalizedReason);
     }
 
     private WorkOrder lockedWorkOrder(UUID workOrderId) {
@@ -287,10 +287,13 @@ public class WorkOrderOrganizationTransferService {
                 .orElseThrow(() -> new IllegalArgumentException("目标组织不存在或已停用。"));
     }
 
-    private void requireTargetRepresentative(User operator, UUID targetOrgUnitId) {
-        if (!hierarchyService.treeContains(operator.getTenantId(), operator.getOrgUnitId(), targetOrgUnitId)) {
-            throw new AccessDeniedException("只有目标组织或其严格上级组织的授权人员可以处理移交申请。");
+    private String restoreStatus(WorkOrder workOrder, WorkOrderOrganizationTransfer transfer) {
+        String previous = workOrder.getStatusCode();
+        if (workOrder.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER) {
+            workOrder.transitionTo(WorkOrderStatus.fromValue(transfer.getPreviousStatusCode()));
+            workOrderRepository.saveAndFlush(workOrder);
         }
+        return previous;
     }
 
     private void revokeActiveAssignments(WorkOrder workOrder, LocalDateTime endedAt) {
@@ -364,17 +367,15 @@ public class WorkOrderOrganizationTransferService {
     }
 
     private WorkOrderTransferDTO toDTO(
-            WorkOrderOrganizationTransfer transfer, WorkOrder workOrder, User operator) {
+            WorkOrderOrganizationTransfer transfer, WorkOrder workOrder) {
         Map<UUID, String> names = hierarchyService.namesById(
                 transfer.getTenantId(), Set.of(transfer.getSourceOrgUnitId(), transfer.getTargetOrgUnitId()));
         Set<String> actions = new LinkedHashSet<>();
         if (transfer.getStatus() == WorkOrderOrganizationTransferStatus.PENDING
                 && !workOrder.lifecycleStatus().isTerminal()) {
             if (accessPolicy.hasActionAccess(workOrder, WorkOrderAction.TRANSFER_CANCEL)) actions.add("CANCEL");
-            if (hierarchyService.treeContains(operator.getTenantId(), operator.getOrgUnitId(), transfer.getTargetOrgUnitId())) {
-                if (accessPolicy.hasActionAccess(workOrder, WorkOrderAction.TRANSFER_ACCEPT)) actions.add("ACCEPT");
-                if (accessPolicy.hasActionAccess(workOrder, WorkOrderAction.TRANSFER_REJECT)) actions.add("REJECT");
-            }
+            if (accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_ACCEPT, transfer.getTargetOrgUnitId())) actions.add("ACCEPT");
+            if (accessPolicy.canDecideTransfer(workOrder, WorkOrderAction.TRANSFER_REJECT, transfer.getTargetOrgUnitId())) actions.add("REJECT");
         }
         return new WorkOrderTransferDTO(
                 transfer.getId(), transfer.getWorkOrderId(), transfer.getSourceOrgUnitId(),
@@ -385,12 +386,12 @@ public class WorkOrderOrganizationTransferService {
                 transfer.getDecidedAt(), transfer.getDecisionComment(), actions);
     }
 
-    private void appendEvent(WorkOrder workOrder, WorkOrderEventType type, User operator, String reason) {
+    private void appendEvent(WorkOrder workOrder, WorkOrderEventType type, String previousStatus, User operator, String reason) {
         WorkOrderEvent event = new WorkOrderEvent();
         event.setTenantId(workOrder.getTenantId());
         event.setWorkOrder(workOrder);
         event.setEventType(type);
-        event.setPreviousStatusCode(workOrder.lifecycleStatus().getCode());
+        event.setPreviousStatusCode(previousStatus);
         event.setNextStatusCode(workOrder.lifecycleStatus().getCode());
         event.setOperatorMembershipId(operator.getId());
         event.setOperatorNameSnapshot(operator.getName());

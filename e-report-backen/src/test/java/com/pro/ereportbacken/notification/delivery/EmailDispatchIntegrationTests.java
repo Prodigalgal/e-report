@@ -206,6 +206,8 @@ class EmailDispatchIntegrationTests {
 
     @Test
     void repeatedConnectionFailuresStopAfterTenActualSubmissions() {
+        // An immediately reusable account must stay due after timestamp rounding in the database.
+        when(gate.release(any(), any())).thenReturn(Instant.now().minusSeconds(1));
         var context = context("exhausted@example.test");
         AtomicInteger submissions = new AtomicInteger();
         var batch = service.prepareBatch();

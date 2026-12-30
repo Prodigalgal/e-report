@@ -56,6 +56,10 @@ export default function WorkOrderDetailScreen() {
     enabled: Boolean(id),
   });
 
+  useEffect(() => {
+    setActiveSection(query.data?.statusCode === 'PENDING_TRANSFER' ? 'transfer' : 'details');
+  }, [id, query.data?.statusCode]);
+
   if (query.isLoading) {
     return (
       <Screen>
@@ -146,7 +150,7 @@ export default function WorkOrderDetailScreen() {
         { value: 'details', label: '工单信息' },
         ...(canViewAttachments ? [{ value: 'attachments', label: `附件 (${workOrder.attachments.length})` }] : []),
         ...(canViewHistory ? [{ value: 'history', label: '处理记录' }] : []),
-        { value: 'transfer', label: '组织移交' },
+        { value: 'transfer', label: '跨组织调拨' },
       ]} />
       <SectionContent value="details" selected={activeSection}>
         <Card style={{ gap: 8, borderColor: slaTone.border, backgroundColor: slaTone.surface }}>

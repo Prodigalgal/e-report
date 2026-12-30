@@ -276,7 +276,7 @@ function OrganizationMoveDialog({
                             </Typography>
                             {authorizationChanges.length === 0 ? (
                                 <Alert severity={strategy === 'KEEP' ? 'warning' : 'info'} sx={{ mt: 1.5 }}>
-                                    {strategy === 'KEEP' ? '原子权限保持不变，数据视野将按新的所属组织重新计算。' : '当前没有需要调整的授权。'}
+                                    {strategy === 'KEEP' ? '原子权限保持不变，数据视野将按新的所属组织重新计算。' : '当前没有需要撤销的直接授权。'}
                                 </Alert>
                             ) : (
                                 <Stack spacing={1} sx={{ mt: 1.5 }}>

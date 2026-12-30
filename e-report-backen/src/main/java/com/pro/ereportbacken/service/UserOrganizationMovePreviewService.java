@@ -133,9 +133,20 @@ public class UserOrganizationMovePreviewService {
                 tenantId, sourceOrganization.getId(), targetOrganization.getId())
                 ? UserOrganizationMoveStrategy.KEEP
                 : UserOrganizationMoveStrategy.REVOKE_ALL;
-        List<UserOrganizationMovePreviewDTO.Notice> notices = notices(
-                request.strategy(), openReported,
-                pendingAssignments + acceptedAssignments, permissionChanges.size(), systemManagedGrantCount);
+        var notices = new ArrayList<>(notices(request.strategy(), openReported,
+                pendingAssignments + acceptedAssignments, permissionChanges.size(), systemManagedGrantCount));
+        var positions = authorizationPlan.positions();
+        if (!positions.held().isEmpty()) {
+            int delegated = positions.delegationCount();
+            String counts = (positions.held().size() - delegated) + " 个岗位、" + delegated
+                    + " 条委派及 " + positions.downstream().size() + " 条下游任职";
+            boolean keep = request.strategy() == UserOrganizationMoveStrategy.KEEP;
+            notices.add(new UserOrganizationMovePreviewDTO.Notice(
+                    UserOrganizationMovePreviewDTO.NoticeSeverity.WARNING, "POSITION_MOVE_IMPACT",
+                    keep ? "保留任职记录，按新归属重新核对" : "同时撤销岗位、委派和下游任职",
+                    counts + (keep ? "将保留。归属不符时暂停，恢复原归属后可能再次生效。"
+                            : "将被撤销。调回原组织也不会自动恢复。")));
+        }
 
         return new UserOrganizationMovePreviewDTO(
                 target.getId(), target.getAuthorizationVersion(), request.strategy(),

@@ -117,6 +117,40 @@ public class PositionService {
         return describe(ctx);
     }
 
+    record MoveImpact(List<PositionAssignment> held, List<PositionAssignment> downstream) {
+        int delegationCount() {
+            return (int) held.stream().filter(row -> row.getKind() == Kind.DELEGATION).count();
+        }
+    }
+
+    MoveImpact previewMove(User user, boolean revokeAll) {
+        var now = UtcTime.now();
+        // 同时覆盖已因调动暂停的记录，防止返回原组织时恢复被要求撤销的权限。
+        var held = current(user).stream().filter(row -> row.getExpiresAt() == null
+                || row.getExpiresAt().isAfter(now)).toList();
+        if (held.isEmpty()) return new MoveImpact(List.of(), List.of());
+        var ctx = authority.authorize(user.getId(), revokeAll, false);
+        if (revokeAll && !held.stream().allMatch(ctx::mayRevoke)) throw denied();
+        var children = held.stream().filter(row -> row.getKind() == Kind.DELEGATION)
+                .flatMap(row -> assignments.findByTenantIdAndParentIdAndRevokedAtIsNull(
+                        user.getTenantId(), row.getId()).stream())
+                .filter(row -> row.getExpiresAt() == null || row.getExpiresAt().isAfter(now)).toList();
+        return new MoveImpact(held, children);
+    }
+
+    // 仅由组织调动事务调用。目标用户已锁定，任职和直授权任意一步失败都回滚。
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    void revokeForMove(User user, MoveImpact impact) {
+        if (impact.held().isEmpty()) return;
+        var ctx = authority.authorize(user.getId(), true, false);
+        if (!impact.held().stream().allMatch(ctx::mayRevoke)) throw denied();
+        for (var row : impact.held()) revoke(row, ctx.actor(), "组织调动撤销全部可撤销授权");
+        for (var child : impact.downstream()) revoke(child, ctx.actor(), "组织调动撤销上级委派");
+        // 调动本身递增目标授权版本，下游人员需独立刷新。
+        versions.markChanged(user.getTenantId(), impact.downstream().stream()
+                .map(PositionAssignment::getMembershipId).distinct().toList());
+    }
+
     private void revoke(PositionAssignment row, User actor, String reason) {
         row.setRevokedAt(UtcTime.now());
         row.setRevokedBy(actor.getId());

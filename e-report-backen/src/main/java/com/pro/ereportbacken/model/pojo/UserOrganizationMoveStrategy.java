@@ -3,10 +3,10 @@ package com.pro.ereportbacken.model.pojo;
 public enum UserOrganizationMoveStrategy {
     KEEP(
             "保留全部现有授权",
-            "只改变用户所属组织，不调整原子权限；迁移后的数据可见性自动按新组织树计算。"),
+            "保留直接授权，按新组织树计算范围。归属不符的岗位、委派及其下游任职暂停，调回后可能恢复。"),
     REVOKE_ALL(
             "撤销全部可撤销授权",
-            "撤销全部由管理员维护的当前授权；系统基线授权由系统继续维护，迁移后按职责重新配置权限。");
+            "撤销可撤销的直接授权、岗位、委派及其下游任职。系统基线授权由系统继续维护。");
 
     private final String displayName;
     private final String outcome;

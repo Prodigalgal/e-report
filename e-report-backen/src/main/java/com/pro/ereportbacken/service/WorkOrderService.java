@@ -736,6 +736,7 @@ public class WorkOrderService {
         boolean hasPendingAssignment = workOrder.getPendingAssignment() != null
                 && workOrder.getPendingAssignment().isPending();
         return switch (workOrder.lifecycleStatus()) {
+            case PENDING_TRANSFER -> "PENDING_TRANSFER";
             case SUBMITTED -> hasPendingAssignment ? "PENDING_ACCEPTANCE" : "CLAIMABLE";
             case IN_PROGRESS -> hasPendingAssignment ? "REASSIGNING" : hasCurrentAssignment ? "PROCESSING" : "CLAIMABLE";
             case PENDING_VERIFICATION -> "PENDING_VERIFICATION";

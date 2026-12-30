@@ -40,6 +40,26 @@ public class OrganizationScopeAuthorizationService {
         return new OrganizationAccess(tenantWide, orgUnitIds);
     }
 
+    /** 部门目录按动作来源合并，不能将本组织岗位扩大为整个下级组织树。 */
+    public Set<UUID> departmentDirectoryOrganizations(String... permissions) {
+        var snapshot = currentSnapshot();
+        if (isSystemAdministrator(snapshot)) return hierarchyService.allIds(snapshot.tenantId());
+        var requested = Set.copyOf(Arrays.asList(permissions));
+        var tree = hierarchyService.descendantIds(snapshot.tenantId(), snapshot.orgUnitId());
+        var result = new java.util.HashSet<UUID>();
+        for (var grant : snapshot.activeGrants(UtcTime.now())) {
+            if (!requested.contains(grant.permissionName())) continue;
+            switch (grant.scope()) {
+                case LEGACY -> { return tree; }
+                case ORGANIZATION, ORGANIZATION_TREE, SPECIFIED_ORGANIZATIONS -> result.addAll(grant.scopeIds());
+                case SELF, DEPARTMENT, DEPARTMENT_TREE -> result.add(snapshot.orgUnitId());
+                default -> { /* 其他范围不提供组织目录访问权。 */ }
+            }
+        }
+        result.retainAll(tree);
+        return Set.copyOf(result);
+    }
+
     public void requireOrganizationAccess(String permission, UUID orgUnitId) {
         if (orgUnitId == null || !accessFor(permission).orgUnitIds().contains(orgUnitId)) {
             throw new AccessDeniedException("权限 '" + permission + "' 未覆盖目标组织。" );

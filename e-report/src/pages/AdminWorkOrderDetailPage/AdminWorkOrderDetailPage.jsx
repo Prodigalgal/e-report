@@ -276,6 +276,7 @@ function AdminWorkOrderDetailPage() {
         try {
             const response = await fetchWorkOrderById(workOrderId);
             setWorkOrder(response.data);
+            setActiveSection(response.data.statusCode === 'PENDING_TRANSFER' ? 'transfer' : 'details');
         } catch (err) {
             console.error('Failed to fetch work order details:', err);
             setError(formatApiErrorMessage(err, `加载工单详情（标识：${workOrderId}）失败。`));
@@ -435,7 +436,7 @@ function AdminWorkOrderDetailPage() {
                             { value: 'details', label: '工单信息' },
                             ...(canViewAttachments ? [{ value: 'attachments', label: `附件 (${attachments.length})` }] : []),
                             ...(canViewHistory ? [{ value: 'history', label: '处理记录' }] : []),
-                            { value: 'transfer', label: '组织移交' },
+                            { value: 'transfer', label: '跨组织调拨' },
                         ]} />
                 <PageTabPanel id="work-order" value="details" selected={activeSection}>
                     <Box sx={{ display: 'grid', gap: 1.5 }}>
@@ -624,7 +625,7 @@ function AdminWorkOrderDetailPage() {
                     </Box>
                 </PageTabPanel>
                 <PageTabPanel id="work-order" value="transfer" selected={activeSection}>
-                    <SectionPanel title="组织移交">
+                    <SectionPanel title="跨组织调拨">
                         <WorkOrderOrganizationTransferPanel workOrder={workOrder} onChanged={fetchWorkOrderDetails} />
                     </SectionPanel>
                 </PageTabPanel>

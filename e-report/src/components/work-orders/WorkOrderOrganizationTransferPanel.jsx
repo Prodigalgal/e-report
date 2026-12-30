@@ -4,6 +4,7 @@ import {
     DialogTitle, FormControl, InputLabel, MenuItem, Paper, Select, Stack, TextField,
     Typography,
 } from '@mui/material';
+import { useNavigate } from 'react-router-dom';
 import SwapHorizIcon from '@mui/icons-material/SwapHoriz';
 
 import apiClient from '../../services/apiClient';
@@ -11,9 +12,9 @@ import { formatApiErrorMessage } from '../../utils/formatApiErrorMessage';
 import { formatDate } from '../../utils/formatDate';
 
 const STATUS_LABELS = {
-    PENDING: '待目标组织确认',
-    ACCEPTED: '已接受',
-    REJECTED: '已拒绝',
+    PENDING: '调拨待接收',
+    ACCEPTED: '已接收',
+    REJECTED: '已驳回',
     CANCELLED: '已撤销',
 };
 
@@ -25,6 +26,7 @@ const STATUS_COLORS = {
 };
 
 export default function WorkOrderOrganizationTransferPanel({ workOrder, onChanged }) {
+    const navigate = useNavigate();
     const [history, setHistory] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
@@ -41,7 +43,7 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
             const response = await apiClient.get(`/work-orders/${workOrder.id}/organization-transfers`);
             setHistory(response.data || []);
         } catch (requestError) {
-            setError(formatApiErrorMessage(requestError, '加载组织移交记录失败。'));
+            setError(formatApiErrorMessage(requestError, '加载跨组织调拨记录失败。'));
         } finally {
             setLoading(false);
         }
@@ -61,7 +63,7 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
             const response = await apiClient.get('/work-orders/organization-transfer-targets');
             setTargets((response.data || []).filter(target => target.id !== workOrder.ownerOrgId));
         } catch (requestError) {
-            setError(formatApiErrorMessage(requestError, '加载可移交组织失败。'));
+            setError(formatApiErrorMessage(requestError, '加载可调拨组织失败。'));
         }
     };
 
@@ -89,10 +91,14 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
                 );
             }
             setDialog(null);
+            if (dialog.type === 'REJECT') {
+                navigate('/work-orders/search?queue=INCOMING_TRANSFER', { replace: true });
+                return;
+            }
             await onChanged();
             await loadHistory();
         } catch (requestError) {
-            setError(formatApiErrorMessage(requestError, '组织移交操作失败，请刷新工单后重试。'));
+            setError(formatApiErrorMessage(requestError, '跨组织调拨操作失败，请刷新工单后重试。'));
         } finally {
             setSaving(false);
         }
@@ -102,13 +108,13 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
         <Stack spacing={1.25}>
             <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1} sx={{ justifyContent: "space-between", alignItems: { sm: 'center' } }}>
                 <Box>
-                    <Typography variant="body2" color="text.secondary">完整移交会改变工单归属和责任组织，原归属组织永久保留查看权。</Typography>
+                    <Typography variant="body2" color="text.secondary">跨组织调拨由管理员确认。接收后工单转入目标组织待领取，驳回或撤销后恢复原状态和处理人。</Typography>
                 </Box>
-                {canCreate ? <Button variant="outlined" startIcon={<SwapHorizIcon />} onClick={openCreate}>发起完整移交</Button> : null}
+                {canCreate ? <Button variant="outlined" startIcon={<SwapHorizIcon />} onClick={openCreate}>发起调拨</Button> : null}
             </Stack>
             {error && !dialog ? <Alert severity="error">{error}</Alert> : null}
             {loading ? <Box sx={{ py: 2, textAlign: 'center' }}><CircularProgress size={24} /></Box> : null}
-            {!loading && history.length === 0 ? <Alert severity="info">当前工单没有组织移交记录。</Alert> : null}
+            {!loading && history.length === 0 ? <Alert severity="info">当前工单没有跨组织调拨记录。</Alert> : null}
             {!loading && history.map(transfer => (
                 <Paper key={transfer.id} variant="outlined" sx={{ p: 1.5 }}>
                     <Stack spacing={1}>
@@ -123,8 +129,8 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
                         {transfer.decisionComment ? <Typography variant="body2">处理意见：{transfer.decisionComment}</Typography> : null}
                         {transfer.allowedActions?.length ? (
                             <Stack direction="row" spacing={1}>
-                                {transfer.allowedActions.includes('ACCEPT') ? <Button size="small" variant="contained" onClick={() => openDecision('ACCEPT', transfer)}>接受移交</Button> : null}
-                                {transfer.allowedActions.includes('REJECT') ? <Button size="small" color="error" variant="outlined" onClick={() => openDecision('REJECT', transfer)}>拒绝移交</Button> : null}
+                                {transfer.allowedActions.includes('ACCEPT') ? <Button size="small" variant="contained" onClick={() => openDecision('ACCEPT', transfer)}>接收调拨</Button> : null}
+                                {transfer.allowedActions.includes('REJECT') ? <Button size="small" color="error" variant="outlined" onClick={() => openDecision('REJECT', transfer)}>驳回调拨</Button> : null}
                                 {transfer.allowedActions.includes('CANCEL') ? <Button size="small" color="warning" variant="outlined" onClick={() => openDecision('CANCEL', transfer)}>撤销申请</Button> : null}
                             </Stack>
                         ) : null}
@@ -133,13 +139,13 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
             ))}
 
             <Dialog open={Boolean(dialog)} onClose={saving ? undefined : () => setDialog(null)} fullWidth maxWidth="sm">
-                <DialogTitle>{dialog?.type === 'CREATE' ? '发起工单完整移交' : dialog?.type === 'ACCEPT' ? '接受完整移交' : dialog?.type === 'REJECT' ? '拒绝完整移交' : '撤销移交申请'}</DialogTitle>
+                <DialogTitle>{dialog?.type === 'CREATE' ? '发起工单调拨' : dialog?.type === 'ACCEPT' ? '接收调拨' : dialog?.type === 'REJECT' ? '驳回调拨' : '撤销调拨申请'}</DialogTitle>
                 <DialogContent dividers>
                     <Stack spacing={2}>
                         {error ? <Alert severity="error">{error}</Alert> : null}
                         {dialog?.type === 'CREATE' ? (
                             <>
-                                <Alert severity="warning">目标组织接受后，当前处理责任会被撤销，工单回到目标组织待领取状态。</Alert>
+                                <Alert severity="warning">目标组织管理员接收后，当前处理责任会被撤销，工单回到目标组织待领取状态。</Alert>
                                 <FormControl fullWidth required>
                                     <InputLabel>目标组织</InputLabel>
                                     <Select label="目标组织" value={targetOrgUnitId} onChange={event => setTargetOrgUnitId(event.target.value)}>
@@ -149,7 +155,7 @@ export default function WorkOrderOrganizationTransferPanel({ workOrder, onChange
                             </>
                         ) : <Alert severity={dialog?.type === 'ACCEPT' ? 'warning' : 'info'}>{dialog?.transfer?.sourceOrgUnitName} → {dialog?.transfer?.targetOrgUnitName}</Alert>}
                         <TextField
-                            label={dialog?.type === 'CREATE' ? '移交原因' : '处理意见'}
+                            label={dialog?.type === 'CREATE' ? '调拨原因' : dialog?.type === 'REJECT' ? '驳回原因' : '处理意见'}
                             value={comment}
                             onChange={event => setComment(event.target.value)}
                             multiline minRows={3} required slotProps={{ htmlInput: { maxLength: 2000 } }}

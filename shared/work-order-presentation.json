@@ -88,6 +88,12 @@
       "surface": "#F8FAFC",
       "border": "#CBD5E1"
     },
+    "CLAIMABLE": {
+      "label": "待领取",
+      "foreground": "#075985",
+      "surface": "#F0F9FF",
+      "border": "#7DD3FC"
+    },
     "ASSIGNED": {
       "label": "已派单",
       "foreground": "#0369A1",
@@ -99,6 +105,12 @@
       "foreground": "#1D4ED8",
       "surface": "#EFF6FF",
       "border": "#93C5FD"
+    },
+    "PENDING_TRANSFER": {
+      "label": "调拨待接收",
+      "foreground": "#6B21A8",
+      "surface": "#FAF5FF",
+      "border": "#D8B4FE"
     },
     "PENDING_VERIFICATION": {
       "label": "待验收",

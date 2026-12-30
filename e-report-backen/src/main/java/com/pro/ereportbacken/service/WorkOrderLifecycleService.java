@@ -567,7 +567,6 @@ public class WorkOrderLifecycleService {
         if (workOrder.lifecycleStatus().isTerminal()) {
             throw conflict("当前工单已进入终态，不能查询可派发处理人员。");
         }
-        User operator = accessPolicy.currentUserOrThrow();
         WorkOrderAction action = requiresReassignment(workOrder)
                 ? WorkOrderAction.REASSIGN
                 : WorkOrderAction.CREATE_ASSIGNMENT;
@@ -580,15 +579,14 @@ public class WorkOrderLifecycleService {
             throw new IllegalArgumentException("处理人员搜索关键词不能超过50个字符。");
         }
 
-        Set<UUID> targetOrgUnitIds = assignmentTargetOrganizationIds(workOrder.getTenantId(), operator);
-        if (targetOrgUnitIds.isEmpty()) {
+        if (!isActiveOrganization(workOrder.getTenantId(), workOrder.getOwnerOrgId())) {
             return List.of();
         }
 
         List<UUID> candidateIds = userRepository.searchActiveUserIdsInOrganizations(
                 workOrder.getTenantId(),
                 UserStatus.ACTIVE,
-                targetOrgUnitIds,
+                Set.of(workOrder.getOwnerOrgId()),
                 com.pro.ereportbacken.model.pojo.UserNameSearchKeys.escapeLikePattern(normalizedSearchTerm, '!'),
                 com.pro.ereportbacken.model.pojo.UserNameSearchKeys.normalizeSearchTerm(normalizedSearchTerm),
                 Pageable.ofSize(ASSIGNMENT_CANDIDATE_QUERY_LIMIT)
@@ -746,24 +744,6 @@ public class WorkOrderLifecycleService {
         return orgUnitRepository.findByTenantIdAndId(tenantId, orgUnitId)
                 .filter(orgUnit -> orgUnit.getStatus() == TenantStatus.ACTIVE)
                 .orElseThrow(() -> unprocessable("目标责任组织不存在或已停用。"));
-    }
-
-    private Set<UUID> assignmentTargetOrganizationIds(UUID tenantId, User operator) {
-        if (operator.getSystemKey() == UserSystemKey.SUPER_ADMINISTRATOR) {
-            return orgUnitRepository.findByTenantId(tenantId).stream()
-                    .filter(orgUnit -> orgUnit.getStatus() == TenantStatus.ACTIVE)
-                    .map(OrgUnit::getId)
-                    .collect(Collectors.toUnmodifiableSet());
-        }
-        if (operator.getOrgUnitId() == null) {
-            return Set.of();
-        }
-        Set<UUID> accessibleOrgUnitIds = hierarchyService.descendantIds(tenantId, operator.getOrgUnitId());
-        return orgUnitRepository.findByTenantId(tenantId).stream()
-                .filter(orgUnit -> orgUnit.getStatus() == TenantStatus.ACTIVE)
-                .map(OrgUnit::getId)
-                .filter(accessibleOrgUnitIds::contains)
-                .collect(Collectors.toUnmodifiableSet());
     }
 
     private boolean isActiveOrganization(UUID tenantId, UUID orgUnitId) {

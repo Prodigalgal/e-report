@@ -2,6 +2,9 @@ package com.pro.ereportbacken.service;
 
 import com.pro.ereportbacken.time.UtcTime;
 import com.pro.ereportbacken.config.CacheNames;
+import com.pro.ereportbacken.model.pojo.GrantIssuerType;
+import com.pro.ereportbacken.security.DataScope;
+import com.pro.ereportbacken.security.UserAuthorizationSnapshot.Origin;
 import com.pro.ereportbacken.model.pojo.Permission;
 import com.pro.ereportbacken.model.pojo.PermissionGrant;
 import com.pro.ereportbacken.model.pojo.TenantStatus;
@@ -153,7 +156,8 @@ public class UserAuthorizationCache {
                 permission.getName(),
                 Boolean.TRUE.equals(grant.getGrantOption()),
                 grant.getValidFrom(),
-                grant.getExpiresAt()
+                grant.getExpiresAt(), DataScope.LEGACY, Set.of(),
+                grant.getIssuerType() == GrantIssuerType.SYSTEM_BASELINE ? Origin.SYSTEM_BASELINE : Origin.OTHER
         );
     }
 
@@ -191,6 +195,6 @@ public class UserAuthorizationCache {
     }
 
     static String cacheKey(UUID tenantId, UUID membershipId) {
-        return tenantId + ":" + membershipId;
+        return "v2:" + tenantId + ":" + membershipId;
     }
 }

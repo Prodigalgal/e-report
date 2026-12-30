@@ -63,6 +63,14 @@ public record UserAuthorizationSnapshot(
         );
     }
 
+    public enum Origin { OTHER, SYSTEM_BASELINE, COMPANY_ADMINISTRATOR, FIELD_WORKER }
+
+    public boolean isBaselineAdministrator(LocalDateTime now) {
+        return systemKey == UserSystemKey.SUPER_ADMINISTRATOR
+                || activeGrants(PermissionCatalog.USER_AUTHORIZATION_GRANT, now).stream()
+                        .anyMatch(g -> g.origin() == Origin.SYSTEM_BASELINE);
+    }
+
     public record EffectivePermissionGrant(
             UUID grantId,
             String permissionName,
@@ -70,8 +78,14 @@ public record UserAuthorizationSnapshot(
             LocalDateTime validFrom,
             LocalDateTime expiresAt,
             DataScope scope,
-            Set<UUID> scopeIds
+            Set<UUID> scopeIds,
+            Origin origin
     ) {
+        public EffectivePermissionGrant(UUID id, String name, boolean grantOption, LocalDateTime validFrom,
+                                        LocalDateTime expiresAt, DataScope scope, Set<UUID> scopeIds) {
+            this(id, name, grantOption, validFrom, expiresAt, scope, scopeIds, Origin.OTHER);
+        }
+
         public EffectivePermissionGrant(UUID id, String name, boolean grantOption,
                                         LocalDateTime validFrom, LocalDateTime expiresAt) {
             this(id, name, grantOption, validFrom, expiresAt, DataScope.LEGACY, Set.of());
@@ -79,6 +93,7 @@ public record UserAuthorizationSnapshot(
 
         public EffectivePermissionGrant {
             java.util.Objects.requireNonNull(scope);
+            java.util.Objects.requireNonNull(origin);
             scopeIds = Set.copyOf(scopeIds);
             if (scope != DataScope.LEGACY && grantOption) {
                 throw new IllegalArgumentException("任职来源不允许逐项转授");

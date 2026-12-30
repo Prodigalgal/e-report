@@ -3,6 +3,8 @@ package com.pro.ereportbacken.security;
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO;
 import com.pro.ereportbacken.model.dto.WorkOrderFilterDTO.ScopeRule;
 import com.pro.ereportbacken.security.UserAuthorizationSnapshot.EffectivePermissionGrant;
+import com.pro.ereportbacken.security.UserAuthorizationSnapshot.Origin;
+import com.pro.ereportbacken.model.pojo.WorkOrderOrganizationRelationType;
 import com.pro.ereportbacken.time.UtcTime;
 import com.pro.ereportbacken.model.pojo.User;
 import com.pro.ereportbacken.model.pojo.WorkOrder;
@@ -134,21 +136,69 @@ public class WorkOrderAccessPolicy {
         requireSameTenant(workOrder);
         String permission = permissionFor(PermissionCatalog.requireWorkOrderEntry(workOrder.type()), action);
         UserAuthorizationSnapshot snapshot = currentAuthorizationSnapshot();
-        if (!snapshot.authorities().contains(permission)
-                || !organizationAccessible(snapshot, targetOrgId)) {
+        if (!Objects.equals(workOrder.getOwnerOrgId(), targetOrgId)) {
+            throw new AccessDeniedException("跨组织处理请由管理员发起调拨，待目标组织确认后再派单。");
+        }
+        if (!organizationAccessible(snapshot, targetOrgId)
+                || snapshot.activeGrants(permission, UtcTime.now()).stream()
+                    .noneMatch(g -> dispatchAllowed(snapshot, g, workOrder, targetOrgId))) {
             throw new AccessDeniedException("当前工单动作权限未覆盖目标组织。" );
         }
+    }
+
+    private boolean dispatchAllowed(UserAuthorizationSnapshot actor, EffectivePermissionGrant grant,
+                                    WorkOrder order, UUID target) {
+        UUID owner = order.getOwnerOrgId();
+        UUID current = order.getResponsibleOrgId();
+        UUID pending = order.getPendingAssignment() == null ? null : order.getPendingAssignment().getResponsibleOrgId();
+        // Ordinary assignment must never substitute for a target organization's acceptance.
+        if (!Objects.equals(owner, target)) return false;
+        boolean priorCross = current != null && !current.equals(owner) || pending != null && !pending.equals(owner);
+        if (!priorCross) return true;
+        if (grant.scope() == DataScope.LEGACY) return actor.isBaselineAdministrator(UtcTime.now());
+        return grant.origin() == Origin.COMPANY_ADMINISTRATOR && covers(grant.scopeIds(), owner)
+                && (current == null || covers(grant.scopeIds(), current))
+                && (pending == null || covers(grant.scopeIds(), pending));
+    }
+
+    private boolean administratorGrant(UserAuthorizationSnapshot actor, EffectivePermissionGrant grant) {
+        return grant.origin() == Origin.COMPANY_ADMINISTRATOR
+                || grant.scope() == DataScope.LEGACY && actor.isBaselineAdministrator(UtcTime.now());
+    }
+
+    public boolean canListTransferTargets() {
+        UserAuthorizationSnapshot actor = currentAuthorizationSnapshot();
+        return PermissionCatalog.workOrderEntries().stream().anyMatch(entry ->
+                actor.activeGrants(entry.transferCreatePermission(), UtcTime.now()).stream()
+                        .anyMatch(g -> administratorGrant(actor, g)));
+    }
+
+    private boolean canDecide(UserAuthorizationSnapshot actor, List<EffectivePermissionGrant> grants, UUID target) {
+        return organizationAccessible(actor, target) && grants.stream().anyMatch(g -> administratorGrant(actor, g)
+                && (g.scope() == DataScope.LEGACY || covers(g.scopeIds(), target)));
+    }
+
+    public boolean canDecideTransfer(WorkOrder order, WorkOrderAction action, UUID target) {
+        if (action != WorkOrderAction.TRANSFER_ACCEPT && action != WorkOrderAction.TRANSFER_REJECT) return false;
+        UserAuthorizationSnapshot actor = currentAuthorizationSnapshot();
+        String code = permissionFor(PermissionCatalog.requireWorkOrderEntry(order.type()), action);
+        return actor.tenantId().equals(order.getTenantId()) && currentTenantId().equals(order.getTenantId())
+                && (action != WorkOrderAction.TRANSFER_ACCEPT || order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER)
+                && canDecide(actor, actor.activeGrants(code, UtcTime.now()), target);
     }
 
     /** One dispatch grant must cover both the work order and the proposed target. */
     public boolean canAssignTo(WorkOrder order, WorkOrderAction action, User candidate, UUID departmentId) {
         if (action != WorkOrderAction.CREATE_ASSIGNMENT && action != WorkOrderAction.REASSIGN) return false;
+        if (order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER) return false;
         UserAuthorizationSnapshot actor = currentAuthorizationSnapshot();
         if (!actor.tenantId().equals(order.getTenantId()) || !actor.tenantId().equals(candidate.getTenantId())
+                || !Objects.equals(candidate.getOrgUnitId(), order.getOwnerOrgId())
                 || !organizationAccessible(actor, order.getOwnerOrgId())
                 || !organizationAccessible(actor, candidate.getOrgUnitId())) return false;
         String code = permissionFor(PermissionCatalog.requireWorkOrderEntry(order.type()), action);
         for (EffectivePermissionGrant source : actor.activeGrants(code, UtcTime.now())) {
+            if (!dispatchAllowed(actor, source, order, candidate.getOrgUnitId())) continue;
             Set<UUID> ids = source.scopeIds();
             boolean allowed = switch (source.scope()) {
                 case LEGACY -> true;
@@ -247,11 +297,25 @@ public class WorkOrderAccessPolicy {
         Set<UUID> naturalOrganizations = hierarchyService.descendantIds(snapshot.tenantId(), snapshot.orgUnitId());
         boolean systemRoot = snapshot.systemKey() == com.pro.ereportbacken.model.pojo.UserSystemKey.SUPER_ADMINISTRATOR;
         Map<WorkOrderType, Set<ScopeRule>> scoped = new LinkedHashMap<>();
+        Map<WorkOrderType, Set<UUID>> incoming = new LinkedHashMap<>();
         ScopeRule collaboration = null;
         for (PermissionCatalog.WorkOrderEntry entry : PermissionCatalog.workOrderEntries()) {
+            if (entry.viewPermission().equals(permissionSelector.apply(entry))) {
+                for (String code : List.of(entry.transferAcceptPermission(), entry.transferRejectPermission())) {
+                    for (var grant : snapshot.activeGrants(code, now)) {
+                        if (administratorGrant(snapshot, grant)) {
+                            incoming.computeIfAbsent(entry.type(), ignored -> new LinkedHashSet<>())
+                                    .addAll(grant.scope() == DataScope.LEGACY ? naturalOrganizations : grant.scopeIds());
+                        }
+                    }
+                }
+            }
             for (EffectivePermissionGrant grant : snapshot.activeGrants(permissionSelector.apply(entry), now)) {
                 hasGrant = true;
                 if (grant.scope() != DataScope.LEGACY) {
+                    if (grant.origin() == Origin.COMPANY_ADMINISTRATOR && entry.viewPermission().equals(grant.permissionName())) {
+                        orgUnitsByType.computeIfAbsent(entry.type(), ignored -> new LinkedHashSet<>()).addAll(grant.scopeIds());
+                    }
                     if (grant.scope() == DataScope.COLLABORATION && collaboration == null) {
                         collaboration = compileReadScope(grant);
                     }
@@ -262,12 +326,13 @@ public class WorkOrderAccessPolicy {
                 if (systemRoot) {
                     tenantWideTypes.add(entry.type());
                 } else {
-                    orgUnitsByType.put(entry.type(), naturalOrganizations);
+                    orgUnitsByType.computeIfAbsent(entry.type(), ignored -> new LinkedHashSet<>()).addAll(naturalOrganizations);
                 }
                 tenantWideReporterTypes.add(entry.type());
                 tenantWideParticipantTypes.add(entry.type());
             }
         }
+        scopedFilter.setIncomingTransferOrgIds(incoming);
         scopedFilter.setWorkOrderScopes(scoped);
         scopedFilter.setDashboardScopes(null);
         if (requireAtLeastOneGrant && !hasGrant) {
@@ -507,13 +572,29 @@ public class WorkOrderAccessPolicy {
             case VIEW, EXPORT, HISTORY, AUDIT, READ_ATTACHMENT -> true;
             default -> false;
         };
+        if (action == WorkOrderAction.TRANSFER_ACCEPT || action == WorkOrderAction.TRANSFER_REJECT) {
+            return order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER && organizationParticipationRepository
+                    .findByTenantIdAndWorkOrderIdAndRelationTypeAndActiveTrueOrderByStartedAtAsc(
+                            order.getTenantId(), order.getId(), WorkOrderOrganizationRelationType.PENDING_TRANSFER_TARGET)
+                    .stream().anyMatch(row -> canDecide(snapshot, sources, row.getOrgUnitId()));
+        }
+        if (!read && order.lifecycleStatus() == WorkOrderStatus.PENDING_TRANSFER
+                && action != WorkOrderAction.TRANSFER_CANCEL) return false;
+        if (action == WorkOrderAction.TRANSFER_CREATE && !order.lifecycleStatus().canRequestTransfer()) return false;
         if (!read && !meetsActionRequirements(snapshot, operator, order, action, links)) return false;
         for (EffectivePermissionGrant source : sources) {
+            if ((action == WorkOrderAction.TRANSFER_CREATE || action == WorkOrderAction.TRANSFER_CANCEL)
+                    && !administratorGrant(snapshot, source)) continue;
+            if ((action == WorkOrderAction.CREATE_ASSIGNMENT || action == WorkOrderAction.REASSIGN)
+                    && !dispatchAllowed(snapshot, source, order, order.getOwnerOrgId())) continue;
             if (source.scope() == DataScope.LEGACY) {
                 if (!read || links.reporter() || links.participant()
-                        || readOrganizationAccessible(snapshot, order,
-                        organizationAccessible(snapshot, order.getOwnerOrgId()))) return true;
-            } else if (withinScope(source, order, links, operator, read)) {
+                        || readOrganizationAccessible(snapshot, order, action, hierarchyService.descendantIds(
+                                snapshot.tenantId(), snapshot.orgUnitId()))) return true;
+            } else if (withinScope(source, order, links, operator, read)
+                    || source.origin() == Origin.COMPANY_ADMINISTRATOR
+                    && (action == WorkOrderAction.VIEW || action == WorkOrderAction.HISTORY || action == WorkOrderAction.READ_ATTACHMENT)
+                    && readOrganizationAccessible(snapshot, order, action, source.scopeIds())) {
                 return true;
             }
         }
@@ -528,7 +609,7 @@ public class WorkOrderAccessPolicy {
             case WITHDRAW -> links.reporter();
             case SELF_APPROVE_VERIFICATION, SELF_REJECT_VERIFICATION ->
                     organizationAccessible(snapshot, order.getOwnerOrgId()) && links.responseSubmitter();
-            case CLAIM -> organizationAccessible(snapshot, order.getOwnerOrgId()) && operator != null
+            case CLAIM -> Objects.equals(snapshot.orgUnitId(), order.getOwnerOrgId()) && operator != null
                     && departmentParticipationService.canCollaborateForClaim(
                     order.getTenantId(), order.getResponsibleDepartmentId(), operator);
             case CREATE_ASSIGNMENT, REASSIGN, APPROVE_VERIFICATION,
@@ -567,17 +648,18 @@ public class WorkOrderAccessPolicy {
         return id != null && ids.contains(id);
     }
 
-    private boolean readOrganizationAccessible(UserAuthorizationSnapshot snapshot,
-                                               WorkOrder workOrder,
-                                               boolean ownerAccessible) {
-        if (ownerAccessible) {
-            return true;
-        }
-        Set<UUID> naturalOrganizations = hierarchyService.descendantIds(
-                snapshot.tenantId(), snapshot.orgUnitId());
-        return organizationParticipationRepository
-                .existsByTenantIdAndWorkOrderIdAndOrgUnitIdInAndActiveTrue(
-                        snapshot.tenantId(), workOrder.getId(), naturalOrganizations);
+    private boolean readOrganizationAccessible(UserAuthorizationSnapshot snapshot, WorkOrder order,
+                                               WorkOrderAction action, Set<UUID> organizations) {
+        if (organizations.contains(order.getOwnerOrgId())
+                || snapshot.systemKey() == com.pro.ereportbacken.model.pojo.UserSystemKey.SUPER_ADMINISTRATOR) return true;
+        var entry = PermissionCatalog.requireWorkOrderEntry(order.type());
+        return organizationParticipationRepository.findByTenantIdAndWorkOrderIdOrderByStartedAtAsc(
+                snapshot.tenantId(), order.getId()).stream()
+                .filter(row -> Boolean.TRUE.equals(row.getActive()) && organizations.contains(row.getOrgUnitId()))
+                .anyMatch(row -> row.getRelationType() != WorkOrderOrganizationRelationType.PENDING_TRANSFER_TARGET
+                        || (action == WorkOrderAction.VIEW || action == WorkOrderAction.HISTORY || action == WorkOrderAction.READ_ATTACHMENT)
+                        && (canDecide(snapshot, snapshot.activeGrants(entry.transferAcceptPermission(), UtcTime.now()), row.getOrgUnitId())
+                        || canDecide(snapshot, snapshot.activeGrants(entry.transferRejectPermission(), UtcTime.now()), row.getOrgUnitId())));
     }
 
     private boolean organizationAccessible(UserAuthorizationSnapshot snapshot, UUID targetOrgId) {

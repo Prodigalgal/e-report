@@ -28,6 +28,9 @@ import static org.assertj.core.api.Assertions.*;
 @Transactional
 class PositionIntegrationTests {
     @Autowired PositionService service;
+    @Autowired WorkOrderAccessPolicy accessPolicy;
+    @Autowired DepartmentService departmentDirectory;
+    @Autowired UserOrganizationMovePreviewService movePreview;
     @Autowired UserService userService;
     @Autowired PositionCatalog catalog;
     @Autowired AuthorizationProfileService profiles;
@@ -241,6 +244,9 @@ class PositionIntegrationTests {
             var assignment = apply(employee, assign(county, null, "DEFAULT")).assignments().getFirst();
             assertThat(assignment.active()).isTrue();
             var countySnapshot = cache.snapshot(employee);
+            assertThat(county.version()).isEqualTo(2);
+            assertThat(countySnapshot.activeGrants(requireWorkOrderEntry(WorkOrderType.NETWORK_FAULT).transferCreatePermission(), UtcTime.now()))
+                    .singleElement().satisfies(g -> assertThat(g.origin()).isEqualTo(UserAuthorizationSnapshot.Origin.COMPANY_ADMINISTRATOR));
             assertThat(AccountScopePolicy.covers(countySnapshot, USER_MANAGE_VIEW, manager)).isFalse();
             assertThat(countySnapshot.activeGrants(NETWORK_FAULT_VIEW, UtcTime.now())).singleElement()
                     .satisfies(g -> assertThat(g.scopeIds()).containsExactly(lower.getId()));
@@ -254,6 +260,38 @@ class PositionIntegrationTests {
     }
 
     @Test
+    void installerCannotDispatchEvenWithResidualGrantsButExplicitDispatcherCanDispatchLocally() {
+        var installer = profile("INSTALLATION_WORKER");
+        var dispatcher = profile("ALL_DISPATCHERS");
+        authorizePositions(installer, dispatcher);
+        var entry = requireWorkOrderEntry(WorkOrderType.BOX_DOOR_OPEN);
+        grant(employee, entry.assignmentCreatePermission(), false);
+        grant(employee, entry.assignmentReassignPermission(), false);
+        grant(employee, entry.transferCreatePermission(), false);
+        apply(employee, assign(installer, null, "DEFAULT"));
+        var order = new WorkOrder();
+        order.setTenantId(tenant);
+        order.setOwnerOrgId(org);
+        order.setResponsibleOrgId(org);
+        order.setReportType(entry.type());
+        order.setId(UUID.randomUUID());
+        login(employee);
+        assertThat(accessPolicy.allowedActions(order)).doesNotContain("ASSIGN", "REASSIGN", "TRANSFER_CREATE");
+        for (var action : List.of(WorkOrderAction.CREATE_ASSIGNMENT, WorkOrderAction.REASSIGN, WorkOrderAction.TRANSFER_CREATE))
+            assertThatThrownBy(() -> accessPolicy.requireActionAccess(order, action)).isInstanceOf(AccessDeniedException.class);
+        assertThat(accessPolicy.canAssignTo(order, WorkOrderAction.CREATE_ASSIGNMENT, manager, dept)).isFalse();
+        login(admin);
+        apply(employee, assign(dispatcher, null, "DEFAULT"));
+        login(employee);
+        assertThat(accessPolicy.canAssignTo(order, WorkOrderAction.CREATE_ASSIGNMENT, manager, dept)).isTrue();
+        assertThat(accessPolicy.allowedActions(order)).contains("ASSIGN").doesNotContain("TRANSFER_CREATE");
+        var county = users.findByTenantIdAndUsername(tenant, "zhangpu").orElseThrow();
+        assertThat(accessPolicy.canAssignTo(order, WorkOrderAction.REASSIGN, county, null)).isFalse();
+        assertThatThrownBy(() -> accessPolicy.requireOrganizationAccess(order, WorkOrderAction.REASSIGN, county.getOrgUnitId()))
+                .isInstanceOf(AccessDeniedException.class);
+    }
+
+    @Test
     void fieldRolesSeparateReportedAndHandledOrdersAndDoNotGrantAdministration() {
         var installer = profile("INSTALLATION_WORKER");
         var maintainer = profile("MAINTENANCE_WORKER");
@@ -261,7 +299,8 @@ class PositionIntegrationTests {
         assertThat(service.view(employee.getId()).options()).extracting(Option::displayName).contains("装维人员", "维护人员");
         for (var role : List.of(installer, maintainer)) {
             assertThat(role.permissions()).allMatch(p -> p.startsWith("work-order:"))
-                    .noneMatch(p -> p.endsWith(":assignment:create") || p.endsWith(":verification:approve")
+                    .noneMatch(p -> p.endsWith(":assignment:create") || p.endsWith(":assignment:reassign")
+                            || p.contains(":transfer:") || p.endsWith(":verification:approve")
                             || p.endsWith(":cancel") || p.endsWith(":export"));
             assertThat(role.delegable()).isFalse();
             assertThat(role.scopes()).containsExactly("DEFAULT");
@@ -300,6 +339,135 @@ class PositionIntegrationTests {
         departments.saveAndFlush(department);
         assertThat(service.view(manager.getId()).assignments().getFirst().active()).isFalse();
         assertThat(cache.snapshot(manager).authorities()).doesNotContain(USER_AUTHORIZATION_VIEW);
+    }
+
+    @Test
+    void reportingIsPersonalForDirectAssignmentAndDelegationEvenForOldDepartmentRules() {
+        var reporter = profile("ALL_REPORTERS");
+        authorizePositions(reporter);
+        assertThat(reporter.actionScopes(NETWORK_FAULT_VIEW)).isEmpty();
+        var broaden = new Command(Action.ASSIGN, null, reporter.id(), null, "DEFAULT", Set.of(), null,
+                "提单", reporter.version(), null, Map.of(NETWORK_FAULT_VIEW, "ORGANIZATION"));
+        assertThatThrownBy(() -> service.preview(employee.getId(), broaden)).isInstanceOf(AccessDeniedException.class);
+        grant(manager, USER_MANAGE_VIEW, false);
+        grant(manager, USER_AUTHORIZATION_VIEW, false);
+        var delegated = apply(manager, new Command(Action.DELEGATE, null, reporter.id(), null, "DEPARTMENT",
+                Set.of(), null, "委派", reporter.version(), null)).assignments().getFirst();
+        var parent = records.findById(delegated.id()).orElseThrow();
+        assertThat(parent.getRules()).allMatch(rule -> rule.getDataScope() == DataScope.REPORTER);
+        // 旧版委派把查看来源记为部门，解析时也必须约束为本人。
+        parent.getRules().replaceAll(rule -> rule.getPermissionName().endsWith(":view")
+                ? new PositionAssignment.Rule(rule.getPermissionName(), DataScope.DEPARTMENT, rule.getSourceGrantId()) : rule);
+        records.saveAndFlush(parent);
+        login(manager);
+        apply(employee, assign(reporter, null, "DEPARTMENT"));
+        assertThat(cache.snapshot(employee).activeGrants(NETWORK_FAULT_VIEW, UtcTime.now())).singleElement()
+                .satisfies(grant -> {
+                    assertThat(grant.scope()).isEqualTo(DataScope.REPORTER);
+                    assertThat(grant.scopeIds()).containsExactly(employee.getId());
+                });
+    }
+
+    private OrgUnit countyUnder(OrgUnit parent) {
+        var county = new OrgUnit();
+        county.setTenantId(tenant);
+        county.setParentId(parent.getId());
+        county.setCode("audit-" + System.nanoTime());
+        county.setName(county.getCode());
+        county.setUnitType(OrgUnitType.COUNTY);
+        county.setPath(parent.getPath() + county.getCode() + "/");
+        return organizations.saveAndFlush(county);
+    }
+
+    private void clearDirectory() {
+        caches.getCache(com.pro.ereportbacken.config.CacheNames.ORGANIZATION_DIRECTORY).evict(tenant.toString());
+    }
+
+    @Test
+    void countyDirectoryHonorsOrganizationScopeAndIndependentLegacyView() {
+        var county = countyUnder(tenants.requireRootOrgUnit(tenant));
+        var lower = countyUnder(county);
+        clearDirectory();
+        try {
+            var role = profile("COUNTY_COMPANY_ADMINISTRATOR");
+            authorizePositions(role);
+            for (var unit : List.of(county, lower)) {
+                var dep = departments.findById(department()).orElseThrow();
+                dep.setOrgUnitId(unit.getId());
+                departments.saveAndFlush(dep);
+            }
+            manager.setDepartmentId(null);
+            manager.setOrgUnitId(county.getId());
+            users.saveAndFlush(manager);
+            apply(manager, assign(role, null, "DEFAULT"));
+            login(manager);
+            assertThat(departmentDirectory.findAccessible()).extracting(d -> d.orgUnitId()).containsOnly(county.getId());
+            grant(manager, DEPARTMENT_VIEW, false);
+            login(manager);
+            assertThat(departmentDirectory.findAccessible()).extracting(d -> d.orgUnitId())
+                    .containsOnly(county.getId(), lower.getId());
+        } finally {
+            clearDirectory();
+        }
+    }
+
+    @Test
+    void suspendedOrganizationIsExcludedFromTreeAndPausesSpecificSelectionUntilRestored() {
+        var lower = countyUnder(tenants.requireRootOrgUnit(tenant));
+        clearDirectory();
+        try {
+            apply(employee, new Command(Action.ASSIGN, null, viewer.id(), null, "SPECIFIED_ORGANIZATIONS",
+                    Set.of(lower.getId()), null, "选定组织", viewer.version(), null));
+            apply(manager, assign(viewer, null, "ORGANIZATION_TREE"));
+            assertThat(cache.snapshot(employee).authorities()).contains(USER_MANAGE_VIEW);
+            lower.setStatus(TenantStatus.SUSPENDED);
+            organizations.saveAndFlush(lower);
+            clearDirectory();
+            assertThat(cache.snapshot(employee).authorities()).doesNotContain(USER_MANAGE_VIEW);
+            assertThat(cache.snapshot(manager).activeGrants(USER_MANAGE_VIEW, UtcTime.now())).singleElement()
+                    .satisfies(g -> assertThat(g.scopeIds()).contains(org).doesNotContain(lower.getId()));
+            lower.setStatus(TenantStatus.ACTIVE);
+            organizations.saveAndFlush(lower);
+            clearDirectory();
+            assertThat(cache.snapshot(employee).authorities()).contains(USER_MANAGE_VIEW);
+        } finally {
+            clearDirectory();
+        }
+    }
+
+    @Test
+    void moveRevokeAllRemovesEvenSuspendedPositionsAndDelegationsIncludingDownstream() {
+        var lower = countyUnder(tenants.requireRootOrgUnit(tenant));
+        clearDirectory();
+        try {
+            grant(admin, USER_MANAGE_ORGANIZATION_MOVE, true);
+            grant(manager, USER_AUTHORIZATION_VIEW, false);
+            login(admin);
+            apply(manager, assign(viewer, null, "DEPARTMENT"));
+            apply(manager, new Command(Action.DELEGATE, null, worker.id(), null, "DEPARTMENT",
+                    Set.of(), null, "委派", worker.version(), null));
+            login(manager);
+            apply(employee, assign(worker, null, "DEPARTMENT"));
+            login(admin);
+            var keep = new com.pro.ereportbacken.model.dto.UserOrganizationMovePreviewRequestDTO(lower.getId(),
+                    UserOrganizationMoveStrategy.KEEP, manager.getAuthorizationVersion());
+            assertThat(movePreview.preview(manager.getId(), keep).notices()).anyMatch(n ->
+                    n.code().equals("POSITION_MOVE_IMPACT") && n.detail().contains("1 条下游") && n.detail().contains("暂停"));
+            userService.moveOrganization(manager.getId(), keep);
+            assertThat(cache.snapshot(employee).authorities()).doesNotContain(NETWORK_FAULT_VIEW);
+            var remove = new com.pro.ereportbacken.model.dto.UserOrganizationMovePreviewRequestDTO(org,
+                    UserOrganizationMoveStrategy.REVOKE_ALL, manager.getAuthorizationVersion());
+            assertThat(movePreview.preview(manager.getId(), remove).notices()).anyMatch(n ->
+                    n.code().equals("POSITION_MOVE_IMPACT") && n.detail().contains("不会自动恢复"));
+            userService.moveOrganization(manager.getId(), remove);
+            manager.setDepartmentId(dept);
+            users.saveAndFlush(manager);
+            assertThat(service.view(manager.getId()).assignments()).isEmpty();
+            assertThat(service.view(employee.getId()).assignments()).isEmpty();
+            assertThat(cache.snapshot(employee).authorities()).doesNotContain(NETWORK_FAULT_VIEW);
+        } finally {
+            clearDirectory();
+        }
     }
 
     private void authorizePositions(PositionCatalog.Definition... profiles) {
@@ -372,7 +540,7 @@ class PositionIntegrationTests {
     private void login(User user) {
         var snapshot = cache.snapshot(user);
         var permissions = snapshot.authorities().stream().map(SimpleGrantedAuthority::new).toList();
-        var principal = new TenantUserDetails(user.getId(), tenant, org, user.getAuthorizationVersion(),
+        var principal = new TenantUserDetails(user.getId(), tenant, user.getOrgUnitId(), user.getAuthorizationVersion(),
                 user.getUsername(), "", true, permissions, snapshot);
         SecurityContextHolder.getContext().setAuthentication(
                 UsernamePasswordAuthenticationToken.authenticated(principal, null, permissions));

@@ -2,12 +2,12 @@ export const ORGANIZATION_MOVE_STRATEGIES = [
     {
         value: 'REVOKE_ALL',
         label: '撤销全部可撤销授权',
-        description: '撤销全部由管理员维护的授权；系统基线授权由系统继续维护。',
+        description: '撤销可撤销的直接授权、岗位、委派及其下游任职。系统基线授权由系统继续维护。',
     },
     {
         value: 'KEEP',
         label: '保留全部现有授权',
-        description: '只改变用户所属组织，不调整任何权限。工单数据视野会按新组织树自然重新计算，但原子权限能力保持不变。',
+        description: '保留直接授权，工单范围按新组织树自然重新计算。归属不符的岗位、委派及下游任职暂停，调回后可能恢复。',
     },
 ];
 
